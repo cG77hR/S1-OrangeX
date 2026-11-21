@@ -1,0 +1,81 @@
+diff --git a/frameworks/core/components_ng/render/adapter/rosen_window.cpp b/frameworks/core/components_ng/render/adapter/rosen_window.cpp
+index a21d39ab4ea..7b762839d16 100644
+--- a/frameworks/core/components_ng/render/adapter/rosen_window.cpp
++++ b/frameworks/core/components_ng/render/adapter/rosen_window.cpp
+@@ -507,6 +507,11 @@ void RosenWindow::RemoveVsyncTimeoutDFXTask(uint64_t frameCount)
+ 
+ void RosenWindow::OnVsync(uint64_t nanoTimestamp, uint64_t frameCount, int64_t vsyncStartTime)
+ {
++#if defined(__ANDROID__) && !defined(PREVIEW)
++    if (rsWindow_) {
++        rsWindow_->PreRequestNextVsync();
++    }
++#endif
+     RemoveVsyncTimeoutDFXTask(frameCount);
+     Window::OnVsync(nanoTimestamp, frameCount, vsyncStartTime);
+ }
+diff --git a/frameworks/core/pipeline_ng/pipeline_context.cpp b/frameworks/core/pipeline_ng/pipeline_context.cpp
+index 3358e1b3c7e..7a76bc7b6e5 100755
+--- a/frameworks/core/pipeline_ng/pipeline_context.cpp
++++ b/frameworks/core/pipeline_ng/pipeline_context.cpp
+@@ -43,6 +43,7 @@
+ #include "core/components_ng/manager/shared_overlay/shared_overlay_manager.h"
+ #include "core/components_ng/manager/toolbar/toolbar_manager.h"
+ #include "core/event/key_event.h"
++#include "core/event/resample_algo.h"
+ 
+ #ifdef ENABLE_ROSEN_BACKEND
+ #include "render_service_client/core/transaction/rs_transaction.h"
+@@ -4900,6 +4901,34 @@ void PipelineContext::ConsumeTouchEventsInterpolation(const std::unordered_set<i
+                 continue;
+             }
+ #else
++            // [P1] 目标时刻晚于最新样本：改用有界外插（≤8ms、带回弹保护）代替整帧原地冻结
++            std::vector<TouchEvent> mergedSamples = historyPointsById_[touchId];
++            mergedSamples.insert(mergedSamples.end(), touchIter->second.history.begin(),
++                touchIter->second.history.end());
++            std::sort(mergedSamples.begin(), mergedSamples.end(),
++                [](const TouchEvent& first, const TouchEvent& second) { return first.time < second.time; });
++            PointerEvent predictPoint;
++            ResamplePoint slope;
++            if (mergedSamples.size() >= 2 &&
++                ResampleAlgo::GetResamplePointerEvent(mergedSamples, targetTimeStamp, predictPoint, slope)) {
++                TouchEvent predicted = mergedSamples.back();
++                predicted.x = predictPoint.x;
++                predicted.y = predictPoint.y;
++                predicted.screenX = predictPoint.screenX;
++                predicted.screenY = predictPoint.screenY;
++                predicted.globalDisplayX = predictPoint.globalDisplayX;
++                predicted.globalDisplayY = predictPoint.globalDisplayY;
++                predicted.time = predictPoint.time;
++                predicted.isInterpolated = true;
++                // GetResamplePointerEvent 给出的斜率单位是 px/ns，而 TouchEvent 侧（LinearInterpolation）
++                // 以及 ScrollBar 的 NearZero(slope) 判断都按 px/s 处理。不换算的话斜率会被判成"≈0"，
++                // ScrollBar::HandleDragUpdate 会把每个插值帧整帧丢弃 → 滚动条拖动累积滞后。
++                predicted.inputXDeltaSlope = slope.inputXDeltaSlope * 1e9f;
++                predicted.inputYDeltaSlope = slope.inputYDeltaSlope * 1e9f;
++                newIdTouchPoints[touchId] = predicted;
++            }
++            historyPointsById_[touchId] = touchIter->second.history;
++            fakeIds.erase(touchId);
+             continue;
+ #endif
+         }
+@@ -6521,10 +6550,15 @@ void PipelineContext::OnIdle(int64_t deadline)
+         scrollPlaceholderManager_->FlushRealBuild(deadline - TIME_THRESHOLD);
+     }
+     currentTime = GetSysTimestamp();
+-    if (currentTime < deadline) {
++    // JS 侧 UINode 清理是可延后的维护工作。原先直接把"本帧剩余预算"传给它（拖动时约 7ms），
++    // 实测它会吃掉 1ms 以上，把连续拖动的帧余量消耗掉。这里改为单帧上限 1ms：既保证持续推进，
++    // 又不让它主导帧耗时；未消化的积压由下面 MAX_FRAME_COUNT_WITHOUT_JS_UNREGISTRATION 的强制调用兜底。
++    constexpr int64_t JS_CLEANUP_MAX_BUDGET_NS = 1 * 1000 * 1000;  // 1ms
++    const int64_t remainingBudget = deadline - currentTime;
++    if (remainingBudget > 0) {
+         auto frontend = GetFrontend();
+         if (frontend) {
+-            frontend->CallStateMgmtCleanUpIdleTaskFunc(deadline - currentTime);
++            frontend->CallStateMgmtCleanUpIdleTaskFunc(std::min(remainingBudget, JS_CLEANUP_MAX_BUDGET_NS));
+         } else {
+             LOGW("Fail to Call JSCleanUpIdleTaskFunc for frontend is null.");
+         }

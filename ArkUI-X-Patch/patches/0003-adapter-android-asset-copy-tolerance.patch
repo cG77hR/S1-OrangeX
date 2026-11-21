@@ -1,0 +1,20 @@
+diff --git a/stage/ability/java/src/StageApplicationDelegate.java b/stage/ability/java/src/StageApplicationDelegate.java
+index f825899e..ca0a1437 100644
+--- a/stage/ability/java/src/StageApplicationDelegate.java
++++ b/stage/ability/java/src/StageApplicationDelegate.java
+@@ -627,7 +627,14 @@ public class StageApplicationDelegate {
+                     copyFilesFromAssets(assetsPath + "/" + fileName, savePath + "/" + fileName);
+                 }
+             } else {
+-                is = stageApplication.getAssets().open(assetsPath);
++                try {
++                    is = stageApplication.getAssets().open(assetsPath);
++                } catch (IOException openErr) {
++                    // 该模块没有这类资源（如 stub 模块只有 stub.an），跳过且不影响 isCopyResources，
++                    // 否则 versionCode 永远不落盘，导致每次启动都重复解压。
++                    ALog.i(LOG_TAG, "skip missing asset: " + assetsPath);
++                    return;
++                }
+                 fos = new FileOutputStream(file);
+                 byte[] buffer = new byte[1024];
+                 int byteCount = 0;

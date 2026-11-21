@@ -1,0 +1,252 @@
+diff --git a/entrance/java/jni/mmi_event_convertor.cpp b/entrance/java/jni/mmi_event_convertor.cpp
+index 8dee18db..1982e68f 100644
+--- a/entrance/java/jni/mmi_event_convertor.cpp
++++ b/entrance/java/jni/mmi_event_convertor.cpp
+@@ -65,10 +65,10 @@ TouchPoint ConvertTouchPoint(const MMI::PointerEvent::PointerItem& pointerItem)
+     touchPoint.size = std::max(pointerItem.GetWidth(), pointerItem.GetHeight()) / SIZE_DIVIDE;
+     touchPoint.id = pointerItem.GetPointerId();
+     touchPoint.downTime = TimeStamp(std::chrono::microseconds(pointerItem.GetDownTime()));
+-    touchPoint.x = pointerItem.GetWindowX();
+-    touchPoint.y = pointerItem.GetWindowY();
+-    touchPoint.screenX = pointerItem.GetDisplayX();
+-    touchPoint.screenY = pointerItem.GetDisplayY();
++    touchPoint.x = pointerItem.GetWindowXPos();
++    touchPoint.y = pointerItem.GetWindowYPos();
++    touchPoint.screenX = pointerItem.GetDisplayXPos();
++    touchPoint.screenY = pointerItem.GetDisplayYPos();
+     touchPoint.globalDisplayX = pointerItem.GetGlobalX();
+     touchPoint.globalDisplayY = pointerItem.GetGlobalY();
+     touchPoint.isPressed = pointerItem.IsPressed();
+@@ -233,6 +233,10 @@ void CreatePointerEventsFromBytes(
+         pointerItem.SetWindowY(static_cast<int32_t>(current->windowY_));
+         pointerItem.SetDisplayX(static_cast<int32_t>(current->windowX_));
+         pointerItem.SetDisplayY(static_cast<int32_t>(current->windowY_));
++        pointerItem.SetWindowXPos(current->windowX_);
++        pointerItem.SetWindowYPos(current->windowY_);
++        pointerItem.SetDisplayXPos(current->windowX_);
++        pointerItem.SetDisplayYPos(current->windowY_);
+         pointerItem.SetWidth(static_cast<int32_t>(current->width_));
+         pointerItem.SetHeight(static_cast<int32_t>(current->height_));
+         pointerItem.SetPressure(current->pressure_);
+diff --git a/entrance/java/jni/virtual_rs_window.cpp b/entrance/java/jni/virtual_rs_window.cpp
+index db5b7db4..fd9dcb84 100644
+--- a/entrance/java/jni/virtual_rs_window.cpp
++++ b/entrance/java/jni/virtual_rs_window.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include "virtual_rs_window.h"
+ 
++#include <algorithm>
+ #include <cstdint>
+ #include <memory>
+ 
+@@ -35,6 +36,10 @@
+ #include "adapter/android/entrance/java/jni/ace_env_jni.h"
+ #include "adapter/android/entrance/java/jni/jni_environment.h"
+ #include "base/log/log.h"
++#if defined(__ANDROID__)
++#include <android/log.h>
++#endif
++#include "base/utils/time_util.h"
+ #include "base/utils/utils.h"
+ #include "core/event/touch_event.h"
+ 
+@@ -945,19 +950,82 @@ WMError Window::UnregisterListener(std::vector<sptr<T>>& holder, const sptr<T>&
+     return WMError::WM_OK;
+ }
+ 
++void Window::DoRequestNextVsync(const std::shared_ptr<VsyncCallback>& vsyncCallback)
++{
++    auto callback = [this, vsyncCallback](int64_t timestamp, void*) {
++        // 本帧已到达：清掉"请求在途"标记
++        pendingVsyncRequest_.store(false, std::memory_order_relaxed);
++        UpdateVSyncPeriod(timestamp);
++        if (vsyncCallback) {
++            vsyncCallback->onCallback(timestamp, 0);
++        }
++    };
++    VSyncReceiver::FrameCallback fcb = {
++        .userData_ = this,
++        .callback_ = callback,
++    };
++    receiver_->RequestNextVSync(fcb);
++}
++
+ void Window::RequestVsync(const std::shared_ptr<VsyncCallback>& vsyncCallback)
+ {
+     // stage model
+     if (receiver_) {
+         SetUpThreadInfo();
+-        auto callback = [vsyncCallback](int64_t timestamp, void*) { vsyncCallback->onCallback(timestamp, 0); };
+-        VSyncReceiver::FrameCallback fcb = {
+-            .userData_ = this,
+-            .callback_ = callback,
+-        };
+-        receiver_->RequestNextVSync(fcb);
++        if (vsyncCallback) {
++            vsyncCallback_ = vsyncCallback;
++        }
++        // 本次提交说明还需要下一帧
++        needNextVsync_.store(true, std::memory_order_relaxed);
++        // 帧头已经预请求过本帧之后的那一帧，这里不再重复发起
++        if (pendingVsyncRequest_.exchange(true, std::memory_order_relaxed)) {
++            return;
++        }
++        DoRequestNextVsync(vsyncCallback_);
++        return;
++    }
++}
++
++void Window::PreRequestNextVsync()
++{
++    if (!receiver_ || !vsyncCallback_) {
++        return;
++    }
++    // 上一帧没有提交工作（滚动/动画已停）时不预请求，避免空转
++    if (!needNextVsync_.exchange(false, std::memory_order_relaxed)) {
++        return;
++    }
++    if (pendingVsyncRequest_.exchange(true, std::memory_order_relaxed)) {
+         return;
+     }
++    DoRequestNextVsync(vsyncCallback_);
++}
++
++
++void Window::UpdateVSyncPeriod(int64_t timestamp)
++{
++    constexpr int64_t MIN_VSYNC_PERIOD = 4 * 1000 * 1000;   // 4ms, 250Hz
++    constexpr int64_t MAX_VSYNC_PERIOD = 34 * 1000 * 1000;  // 34ms, filters idle/hitch gaps
++    constexpr uint32_t MIN_SAMPLE_COUNT = 3;
++    if (lastVsyncTime_ > 0 && timestamp > lastVsyncTime_) {
++        int64_t delta = timestamp - lastVsyncTime_;
++        if (delta >= MIN_VSYNC_PERIOD && delta <= MAX_VSYNC_PERIOD) {
++            vsyncDeltas_[vsyncDeltaIndex_] = delta;
++            vsyncDeltaIndex_ = (vsyncDeltaIndex_ + 1) % VSYNC_SAMPLE_COUNT;
++            if (vsyncDeltaCount_ < VSYNC_SAMPLE_COUNT) {
++                ++vsyncDeltaCount_;
++            }
++            if (vsyncDeltaCount_ >= MIN_SAMPLE_COUNT) {
++                int64_t sorted[VSYNC_SAMPLE_COUNT] = { 0 };
++                for (uint32_t i = 0; i < vsyncDeltaCount_; ++i) {
++                    sorted[i] = vsyncDeltas_[i];
++                }
++                std::sort(sorted, sorted + vsyncDeltaCount_);
++                vsyncPeriod_.store(sorted[vsyncDeltaCount_ / 2], std::memory_order_relaxed);
++            }
++        }
++    }
++    lastVsyncTime_ = timestamp;
+ }
+ 
+ bool Window::CreateVSyncReceiver(std::shared_ptr<AppExecFwk::EventHandler> handler)
+diff --git a/entrance/java/jni/virtual_rs_window.h b/entrance/java/jni/virtual_rs_window.h
+index 3e40e2ac..14bbf61f 100644
+--- a/entrance/java/jni/virtual_rs_window.h
++++ b/entrance/java/jni/virtual_rs_window.h
+@@ -16,6 +16,7 @@
+ #ifndef FOUNDATION_ACE_ADAPTER_ANDROID_ENTRANCE_JAVA_JNI_VIRTUAL_RS_WINDOW_H
+ #define FOUNDATION_ACE_ADAPTER_ANDROID_ENTRANCE_JAVA_JNI_VIRTUAL_RS_WINDOW_H
+ 
++#include <atomic>
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -90,6 +91,8 @@ public:
+ 
+     virtual void FlushFrameRate(int32_t rate, bool isAnimatorStopped, int32_t rateType) {}
+     virtual void RequestVsync(const std::shared_ptr<VsyncCallback>& vsyncCallback);
++    // 帧头预请求：上一帧提交过工作则立刻预约下一帧 vsync，避免请求被整帧耗时拖过边界
++    void PreRequestNextVsync();
+ 
+     virtual void SetUiDvsyncSwitch(bool dvsyncSwitch) {}
+ 
+@@ -283,7 +286,7 @@ public:
+ 
+     int64_t GetVSyncPeriod()
+     {
+-        return static_cast<int64_t>(1000000000.0f / 60); // SyncPeriod of 60 fps
++        return vsyncPeriod_.load(std::memory_order_relaxed);
+     }
+ 
+     void SetUpThreadInfo();
+@@ -329,6 +332,7 @@ private:
+     void ReleaseWindowView();
+ 
+     void DelayNotifyUIContentIfNeeded();
++    void UpdateVSyncPeriod(int64_t timestamp);
+ 
+     std::string name_ = "";
+     std::shared_ptr<jobject> viewController_ = nullptr;
+@@ -382,6 +386,19 @@ private:
+     std::unique_ptr<OHOS::Ace::Platform::UIContent> uiContent_;
+ 
+     std::shared_ptr<VSyncReceiver> receiver_ = nullptr;
++    std::shared_ptr<VsyncCallback> vsyncCallback_ = nullptr;
++    // 本帧是否已有在途的 vsync 请求（避免帧头预请求与提交后请求重复发起）
++    std::atomic<bool> pendingVsyncRequest_ { false };
++    // 上一帧是否提交过工作（决定帧头是否预请求，停止渲染后自然收敛）
++    std::atomic<bool> needNextVsync_ { false };
++    void DoRequestNextVsync(const std::shared_ptr<VsyncCallback>& vsyncCallback);
++
++    static constexpr uint32_t VSYNC_SAMPLE_COUNT = 5;
++    std::atomic<int64_t> vsyncPeriod_ { static_cast<int64_t>(1000000000.0 / 60) };
++    int64_t lastVsyncTime_ = 0;
++    int64_t vsyncDeltas_[VSYNC_SAMPLE_COUNT] = { 0 };
++    uint32_t vsyncDeltaCount_ = 0;
++    uint32_t vsyncDeltaIndex_ = 0;
+ 
+     bool delayNotifySurfaceCreated_ = false;
+     bool delayNotifySurfaceChanged_ = false;
+diff --git a/stage/uicontent/ace_container_sg.cpp b/stage/uicontent/ace_container_sg.cpp
+index 4102c573..80be3337 100644
+--- a/stage/uicontent/ace_container_sg.cpp
++++ b/stage/uicontent/ace_container_sg.cpp
+@@ -30,6 +30,7 @@
+ #include "base/subwindow/subwindow_manager.h"
+ #include "base/utils/layout_break_point.h"
+ #include "base/utils/system_properties.h"
++#include "base/utils/time_util.h"
+ #include "base/utils/utils.h"
+ #include "core/common/ace_engine.h"
+ #include "core/common/ace_view.h"
+@@ -324,19 +325,26 @@ void AceContainerSG::InitializeCallback()
+         auto bombId = GetMilliseconds();
+         AceEngine::Get().BuriedBomb(instanceId, bombId);
+         AceEngine::Get().DefusingBomb(instanceId);
+-        context->GetTaskExecutor()->PostTask(
+-            [weak, event, node]() {
+-                auto context = weak.Upgrade();
+-                CHECK_NULL_VOID(context);
+-                if (event.type == TouchType::HOVER_ENTER || event.type == TouchType::HOVER_MOVE ||
+-                    event.type == TouchType::HOVER_EXIT || event.type == TouchType::HOVER_CANCEL) {
+-                    context->OnAccessibilityHoverEvent(event, node);
+-                } else {
+-                    context->OnTouchEvent(event);
+-                }
+-                context->NotifyDispatchTouchEventDismiss(event);
+-            },
+-            TaskExecutor::TaskType::UI, "ArkUI-XAceContainerSGTouchEventCallback");
++        auto touchTask = [weak, event, node]() {
++            auto context = weak.Upgrade();
++            CHECK_NULL_VOID(context);
++            if (event.type == TouchType::HOVER_ENTER || event.type == TouchType::HOVER_MOVE ||
++                event.type == TouchType::HOVER_EXIT || event.type == TouchType::HOVER_CANCEL) {
++                context->OnAccessibilityHoverEvent(event, node);
++            } else {
++                context->OnTouchEvent(event);
++            }
++            context->NotifyDispatchTouchEventDismiss(event);
++        };
++        auto taskExecutor = context->GetTaskExecutor();
++        // 触摸回调已经在 UI(=Android 主) 线程上被调用，再 PostTask 等于把任务重新排回本线程队列，
++        // 实测要等 Looper 泵一次事件队列，多出 1.5~2.5ms。已在 UI 线程时直接执行（与 drag/vsync 回调一致）。
++        if (taskExecutor->WillRunOnCurrentThread(TaskExecutor::TaskType::UI)) {
++            touchTask();
++        } else {
++            taskExecutor->PostTask(std::move(touchTask), TaskExecutor::TaskType::UI,
++                "ArkUI-XAceContainerSGTouchEventCallback");
++        }
+     };
+     aceView_->RegisterTouchEventCallback(touchEventCallback);
+ 

@@ -201,7 +201,6 @@ if (PlatformInfo.getPlatform() == PlatformTypeEnum.HARMONYOS) {
 - **回帖页工具面板的高度锚定（Android）**：面板高度是否锚定系统键盘高度统一走 `toolsPanelAnchoredToKeyboard()`——HOS 看 `SafeArea.keyboard`，Android 一律按自由高度（打开工具栏时会主动 `hideSoftKeyboard()`，`keyboardHeight` 不反映面板状态，据此判定会让拖拽完全无法触发）。自由高度下高度由 `toolPanelHeight` 驱动，拖拽改的也是它。
 - **回帖页工具态的光标/选区（SDK26 🟢）**：Android 切到工具态会 `hideSoftKeyboard()`，textarea 随即 blur 并清掉选区，光标/把柄消失。解法是在 blur 时 `focusControl.requestFocus(TEXTAREA_ID)` 再 `setTextSelection` 复原选区，且**待恢复的选区要在 `hideSoftKeyboard()` 之前存好**（blur 早于其 Promise 回调）。同步的 `getUIContext().getFocusController().requestFocus` 不支持 arkuix，不可用。
 - **`request.agent`/相对时间格式化/JSON import 等 SDK 版本相关缺陷**：统一看 README 兼容性表的 **SDK26** 列。
-- **`Image` svg 仅支持 `path` 格式**：`<Rect><Rect /><g> ... <g/>` 这类 svg 图标仍可能不受支持，替换图标资源时留意。
 
 ## 提交习惯
 
