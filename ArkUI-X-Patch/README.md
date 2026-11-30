@@ -63,7 +63,7 @@ bash /path/to/ArkUI-X-Patch/apply-patches.sh -R /path/to/arkui-x       # 回退
 - 参考脚本里显式 export（`bash -c` 不会读 `.bashrc`）：
 
 ```bash
-export DEVTOOLS=/home/user/devtools
+export DEVTOOLS=$HOME/devtools
 export JAVA_HOME=$DEVTOOLS/jdk-18.0.2
 export ANDROID_HOME=$DEVTOOLS/android-sdk
 export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -105,19 +105,61 @@ cd /path/to/arkui-x
 以 `<APP_ROOT>/.arkui-x/android` 为例（`<APP_ROOT>` 为 App 工程根目录）：
 
 1. **编 ets**：DevEco / hvigor 执行 `assembleApp`，产出 `assets/arkui-x/entry/ets/modules.abc`。
-2. **部署 jar**（与引擎同批）：
+2. **部署 jar（与 `.so` 同批）**：
    - `arkui_android_adapter.jar` → `app/libs/`
-   - 插件 jar → `app/libs/`（尤其 `ace_filepicker_android.jar`：Java 侧 `onPickerResult` 必须是 3 参，否则 `RegisterNatives` 失败、唤起文件选择器会崩）
-3. **部署 .so**：把上表里的组件/插件/引擎 `.so` **整批**覆盖到 `app/libs/arm64-v8a/`。
+   - `app/libs` 中已存在的插件 jar → 换成同一次构建的同名产物（规则同 `.so`：只替换已存在的文件）
+
+   > jar 与 `.so` 的 `RegisterNatives` 方法表必须对应。只换 `.so`、不换 jar 时插件注册会失败，
+   > 不崩溃但功能静默失效。第 3 步的脚本会同时回填两者。
+3. **部署 .so 与 jar**：把上表里的组件/插件/引擎库 **整批** 覆盖到 `app/libs/arm64-v8a/`，
+   并把 `app/libs` 里的 jar 一起换成同批产物。
    不要只换 `libarkui_android.so`——不同批会出现 `cannot locate symbol` / `napi_send_event` 之类错误。
-   可以用脚本按"只替换已存在的同名库"的方式回填（不新增、不删除 `.so`）：
+   脚本会索引 SDK 下所有 `android-arm64-release` 目录（plugins/component、plugins/api、
+   engine/lib/arkui、engine/lib/utils、engine/lib/third_party），逐文件回填并校验；
+   白名单外的库若在自建产物里找不到同名文件会直接报错退出（白名单目前只有 App 自带的 `libarkui_node.so`）。
 
    ```bash
    bash scripts/redeploy-libs-after-hvigor.sh \
-        /home/user/arkui-x/out/arkui-x/arkui-x/linux/arkui-x \
+        /path/to/arkui-x/out/arkui-x/arkui-x/linux/arkui-x \
         /path/to/app/libs/arm64-v8a
    ```
-4. **恢复 systemres**：用 `out/.../engine/systemres` 覆盖 `app/src/main/assets/arkui-x/systemres`。
+4. **恢复 systemres**（**极易漏，漏了就是"组件第一次打开不显示"**）
+
+   hvigor 打包进 APK 的 `assets/arkui-x/systemres` 来自 **DevEco 的官方 ArkUI-X SDK**，
+   不是你刚构建出来的那一份。只换 `.so` 不换 systemres，就变成"自建引擎 + 官方 abc"。
+
+   两者不同批时，`abc/*.abc`、`resources.index`、`icudt74l.dat` 等会有明显出入
+   （`arkslider.abc`、`modifier.abc`、`resources.index` 通常最先看出差别）。
+   具体数值取决于你用的 SDK 版本，**以你自建 `engine/systemres` 的同名文件为准**，
+   用大小或哈希逐项比对即可：
+
+   ```powershell
+   # 对比 APK 里的 systemres 与自建产物是否同批（逐项输出 DIFF）
+   $app = '<APP_ROOT>\.arkui-x\android\app\src\main\assets\arkui-x\systemres'
+   # <SELF_BUILT_SDK_ROOT> 换成自建产物根目录，例如
+   # \\wsl.localhost\<distro>\<path-to-arkui-x>\out\arkui-x\arkui-x\linux\arkui-x
+   $sdk = '<SELF_BUILT_SDK_ROOT>\engine\systemres'
+   Get-ChildItem $app -Recurse -File | ForEach-Object {
+     $rel = $_.FullName.Substring($app.Length + 1)
+     $ref = Join-Path $sdk $rel
+     if ((Test-Path $ref) -and ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $ref).Hash)) {
+       Write-Output ('DIFF ' + $rel)
+     }
+   }
+   ```
+
+   症状：Slider 等动态组件**第一次**创建失败、第二次才正常；`resources.index` 不同批还会导致
+   新增 SVG 后图标串图。**卸载重装无效**，因为重装拿到的还是同一份不匹配的 abc。
+
+   ```powershell
+   $sdk = '<SELF_BUILT_SDK_ROOT>'
+   robocopy "$sdk\engine\systemres" `
+     '<APP_ROOT>\.arkui-x\android\app\src\main\assets\arkui-x\systemres' /MIR /NFL /NDL /NJH /NJS /NP
+   Copy-Item "$sdk\engine\extras\stub\android-arm64-release\stub.an" `
+     '<APP_ROOT>\.arkui-x\android\app\src\main\assets\arkui-x\stub\arm64-v8a\stub.an' -Force
+   ```
+
+   这一步每次 `assembleApp` 之后都要重做（hvigor 会覆盖回去），并且改了 systemres 必须升 `versionCode`（见 5.1）。
 5. 清缓存后打包：
 
 ```powershell
@@ -154,6 +196,7 @@ adb shell dumpsys package <pkg> | grep versionCode
 | 文件选择器 | 日志只有 `FilePicker JNI: Register enter / NativeInit enter`，无 `RegisterNatives fail`；实际能唤起并返回 |
 | 资源解压 | 首次 `Resources copied successfully, saving version code`；再次启动 `Resources already copied, skipping` |
 | 动态组件首次使用 | 展开含 Slider 的下拉，滑条首帧就在；`SegmentButton` 正常显示 |
+| systemres 同批 | APK 内 `systemres/*` 与自建 `engine/systemres` 同名文件大小/哈希一致（逐项比对无 DIFF） |
 | 输入 | 连续拖动列表/滚动条无累积滞后 |
 
 ---
@@ -162,6 +205,12 @@ adb shell dumpsys package <pkg> | grep versionCode
 
 - **adapter jar 必须是自建那一个**：官方 jar 与自建 `.so` 的 `RegisterNatives` 表不一致时会启动即崩
   （`NoSuchMethodError: nativeSetStubFilePath` 一类）。
+- **插件 jar 也必须与 `.so` 同批**：注册失败不会崩溃，只是插件静默不可用（见第 5 节第 2 步）。
+- **网络请求一直转圈、`@ohos.net.http` 为 undefined**：`engine/lib/utils`（如 `libnet_utils.so`）或
+  `engine/lib/third_party` 的库没跟 `.so` 一起回填，`libnet_http.so` 会因缺符号加载失败
+  （logcat 里是 `cannot locate symbol ... ModuleTemplate::OnSharedManager`）。回填脚本已覆盖这两个目录。
+- **systemres 必须与引擎同批**：hvigor 会灌回官方 SDK 的版本（见第 5 节第 4 步）。
+  表现为"组件第一次打开不显示、第二次才正常"，且**卸载重装无法解决**；改完必须升 `versionCode`。
 - 触摸/帧循环改动与设备刷新率有关：预请求机制在停止渲染后靠"上一帧是否提交过工作"自然收敛，
   若你在别处也调用 `RequestVsync`，注意不要绕过 `pendingVsyncRequest_` 去重。
 
@@ -176,7 +225,7 @@ ArkUI-X-Patch/
 ├── docs/
 │   └── 原理说明.md                            ← 每个补丁的动机、实测数据、边界
 ├── scripts/
-│   └── redeploy-libs-after-hvigor.sh          ← hvigor 之后把官方回填的 .so 换回自建版
+│   └── redeploy-libs-after-hvigor.sh          ← hvigor 之后把官方回填的 .so/jar 换回自建版（未命中即失败）
 └── patches/
     ├── 0001-ace-engine-frame-vsync-and-onidle.patch
     ├── 0002-adapter-android-touch-and-vsync.patch
