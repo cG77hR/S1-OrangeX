@@ -44,6 +44,8 @@ import { ShowToast } from '../../ArkUIX/Utils/ShowToast'
 import { SetNightMode } from '../../ArkUIX/Utils/SetNightMode'
 import { checkVersionOnStartup } from '../../common/VersionCheck'
 import { FontSizeSetup } from '../../common/fontSize/FontSizeEnum'
+import { WafVerifyOverlay } from '../../common/component/WafVerifyOverlay'
+import { wafGate } from '../../common/net/WafGate'
 import { PlatformBridge } from '../../ArkUIX/BridgeFunction'
 import { PlatformInfo, PlatformTypeEnum } from '../../ArkUIX/PlatformInfo'
 
@@ -119,6 +121,7 @@ struct NavigationPage {
   @Provide @Watch('updateStatesBarColor') appTheme: AppThemeColor = new ThemeColorLight()
   @StorageProp(PropKey.currentColorMode) @Watch('onColorModeChange') currentMode: number =
     ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET
+  @StorageLink(PropKey.wafVerifyUrl) wafVerifyUrl: string = ''
   @StorageProp(PropKey.windowIsLandscape) @Watch('onOrientationChange') windowIsLandscape: boolean = false
   @StorageProp(SafeArea.top) topRectHeight: number = 0
   loginDialog: CustomDialogController = new CustomDialogController({
@@ -164,6 +167,7 @@ struct NavigationPage {
   }
 
   aboutToAppear(): void {
+    wafGate.setUiReady(true)
     PreferenceManager.readonly(conf => {
       this.appThemeWhenLightMode = themeFromIndex(conf.theme, conf.custom_theme_colours)
       this.appState.textCopyable = conf.post_copyable
@@ -300,6 +304,9 @@ struct NavigationPage {
           this.sideMenuShow = 1
         })
       )
+      if (this.wafVerifyUrl.length > 0) {
+        WafVerifyOverlay()
+      }
     }.alignContent(Alignment.TopStart)
     .margin({ top: px2vp(this.topRectHeight) })
   }
@@ -313,6 +320,10 @@ struct NavigationPage {
   }
 
   onBackPress(): boolean | void {
+    if (this.wafVerifyUrl.length > 0) {
+      wafGate.finish(false)
+      return true
+    }
     if (this.pathStack.size() > 0 && !(splitDisplayActive(this.appState.splitModePortrait,
       this.appState.splitModeLandscape, this.appState.splitModeTempOff)
       && this.pathStack.size() == 1
