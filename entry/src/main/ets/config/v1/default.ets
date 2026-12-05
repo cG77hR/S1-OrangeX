@@ -177,6 +177,7 @@ export class ApplicationConfig {
   custom_theme_colours: Record<string, string> = {}
   ask_ai_include_quoted: boolean = true
   ask_ai_include_main: boolean = true
+  rating_notify_author: boolean = false
   ask_ai_include_previous: boolean = false
   ask_ai_target_app: AskAiTargetApp = AskAiTargetApp.Doubao
   recommend_enabled: boolean = false

@@ -159,21 +159,44 @@ export struct WafVerifyOverlay {
     persistCurrentCookie(jar)
   }
 
-  /**
-   * 页面加载完成：只有出现“新的”验证标记才自动关闭。
-   * 打开时带进来的旧标记可能已失效，不能用它判定通过。
-   */
   private onPageLoaded(): void {
+    if (!wafGate.isVerifying()) {
+      return
+    }
+    if (this.checkClearance()) {
+      return
+    }
+    this.checkImageLoaded()
+  }
+
+  private checkClearance(): boolean {
     const raw = this.readCookie()
     const clearance = clearanceOf(raw)
     this.syncCookies(raw)
     if (clearance.length == 0 || clearance == this.initialClearance) {
-      return
+      return false
     }
     this.initialClearance = clearance
     wafVerifyStats.markDone()
     this.todayCount = wafVerifyStats.todayCount()
     wafGate.finish(true)
+    return true
+  }
+
+  private checkImageLoaded(): void {
+    try {
+      this.controller.runJavaScript(
+        'document.contentType.indexOf("image/") == 0 && document.images.length > 0 && document.images[0].naturalWidth > 0')
+        .then((result: string) => {
+          if (result.indexOf('true') >= 0) {
+            wafGate.finish(true)
+          }
+        })
+        .catch(() => {
+        })
+    } catch (e) {
+      // WebView 已回收
+    }
   }
 
   /** 用户主动关闭：回收当前 cookie，不再判断验证结果 */
@@ -249,6 +272,8 @@ export struct WafVerifyOverlay {
         Web({ src: this.verifyUrl, controller: this.controller })
           .metaViewport(true)
           .zoomAccess(false)
+          .darkMode(this.appTheme.isDark ? WebDarkMode.On : WebDarkMode.Off)
+          .forceDarkAccess(this.appTheme.isDark)
           .overScrollMode(OverScrollMode.NEVER)
           .horizontalScrollBarAccess(false)
           .verticalScrollBarAccess(false)
