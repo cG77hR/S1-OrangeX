@@ -4,7 +4,7 @@
 #   bash apply-patches.sh <arkui-x-root>        # 应用
 #   bash apply-patches.sh -c <arkui-x-root>     # 只检查（用于还没有打过补丁的干净源码）
 #   bash apply-patches.sh -R <arkui-x-root>     # 回退
-set -eu
+set -euo pipefail
 
 MODE="apply"
 if [ "${1:-}" = "-c" ]; then MODE="check"; shift; fi
@@ -22,7 +22,7 @@ ACE="$ROOT/foundation/arkui/ace_engine"
 ADAPTER="$ACE/adapter/android"
 
 for d in "$ACE" "$ADAPTER"; do
-  if [ ! -d "$d/.git" ]; then
+  if [ ! -e "$d/.git" ]; then
     echo "错误: $d 不是 git 仓库（adapter/android 在 repo 下是独立仓库，必须单独存在）" >&2
     exit 3
   fi
@@ -37,7 +37,26 @@ esac
 run() {
   local repo="$1"; local patch="$2"; local what="$3"
   echo "== $what: $(basename "$patch")"
-  ( cd "$repo" && git apply $FLAGS "$patch" )
+  # Git may have normalized the patch to LF. Match each source file's
+  # line endings, including the CRLF hunks of mmi_event_convertor.cpp.
+  python3 - "$repo" "$patch" <<'PY' | ( cd "$repo" && git apply $FLAGS - )
+from pathlib import Path
+import sys
+repo, patch = map(Path, sys.argv[1:])
+eol = b'\n'
+in_hunk = False
+for line in patch.read_bytes().replace(b'\r\n', b'\n').splitlines():
+    if line.startswith(b'diff --git '):
+        in_hunk = False
+    if not in_hunk and line.startswith(b'+++ b/'):
+        source = (repo / line[6:].decode()).resolve()
+        if not source.is_relative_to(repo.resolve()):
+            raise ValueError('Invalid patch path')
+        eol = b'\r\n' if source.read_bytes().split(b'\n', 1)[0].endswith(b'\r') else b'\n'
+    if line.startswith(b'@@ '):
+        in_hunk = True
+    sys.stdout.buffer.write(line + (eol if in_hunk and line[:1] in (b' ', b'+', b'-') else b'\n'))
+PY
   echo "   ok"
 }
 

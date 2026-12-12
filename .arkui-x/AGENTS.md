@@ -225,5 +225,6 @@ if (PlatformInfo.getPlatform() == PlatformTypeEnum.HARMONYOS) {
 ## 环境
 
 - Windows 环境（`cmd.exe`），无 `grep/head/tail`，用 `findstr`。
-- 构建需 DevEco Studio IDE（含 ArkUI-X 插件），命令行不编译。
+- 使用 DevEco Studio 的 ArkUI-X 工具链或配套 hvigor 生成跨平台产物。以工程级 assembleApp 刷新 Android assets 后，重新同步自建 SDK 的库、jar 和系统资源。
+- Android arm64 全量内置按 [复现手册](../ArkUI-X-Patch/README.md) 操作。Gradle 基线 APK 与最终分发包分开保留。内置后不能再把拆分组件库回填到分发包。
 - Android 子工程用 Gradle（`.arkui-x/android`），版本固定见 `build.gradle` / `gradle-wrapper.properties`。

@@ -4,6 +4,8 @@
 
 ## 项目概述
 
+本分支的 Android 构建以 [ArkUI-X 补丁和全量内置手册](ArkUI-X-Patch/README.md) 为准。下文中的 HarmonyOS SDK 和路由说明属于上游背景，跨平台差异另见 [.arkui-x/AGENTS.md](.arkui-x/AGENTS.md)。
+
 S1-Orange 是一个为 HarmonyOS Next 开发的 [stage1st.com](https://stage1st.com/) 论坛第三方客户端，使用 **ArkTS**（ArkUI 的 TS 方言，强制静态类型）与 stage 模型。最低 SDK 版本 16，target SDK 版本 16。无后端，所有数据来自论坛 web/app 接口或本地存储。
 
 - 构建：`hvigorw`（DevEco Studio 工具链）。仓库根有 `hvigor`、`hvigorfile.ts`、`build-profile.json5`（根）与 `entry/build-profile.json5`（模块）。命令行构建需 Node + hvigorw，IDE 内构建即可。AI 协作者不要自行运行构建命令，除非用户明确要求。

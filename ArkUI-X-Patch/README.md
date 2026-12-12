@@ -1,4 +1,8 @@
-# ArkUI-X 自建补丁包
+# ArkUI-X 自建 SDK 与 Android 全量内置
+
+**当前分发流程**见 [全量内置复现手册](docs/全量内置.md)。手册从锁定源码开始，说明怎样生成基线 APK、复用 Ninja 对象、验证最终 APK 并签名。已经有同批自建 SDK 和拆分版 APK 时可直接从手册第 3 节开始。
+
+下文说明三个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
 
 自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 3 个补丁，以及配套的构建 / 部署 / 验证说明。
 目标是让其他开发者拿到官方 ArkUI-X 源码后，能自己打出**同样的引擎**并装进目标 App。
@@ -15,7 +19,7 @@
 | ace_engine/adapter/android | `foundation/arkui/ace_engine/adapter/android` | `d970315d`（merge weekly_20260928） |
 
 - 目标平台：Android arm64（ArkUI-X cross SDK，`--target-os android`）。
-- 补丁按上述基线生成；换到别的 weekly tag 时大概率能 apply，但请先 `git apply --check`，冲突就手工合并（改动都很小，见 `docs/原理说明.md`）。
+- 补丁按上述基线生成；更换版本时先用第 3 节的脚本检查并复核源码差异。
 
 ---
 
@@ -33,24 +37,13 @@
 
 ## 3. 应用补丁
 
-```bash
-cd /path/to/arkui-x
-
-# 注意：adapter/android 是 repo 管理下的独立 git 仓库（嵌套），要分开 apply
-cd foundation/arkui/ace_engine
-git apply -p1 /path/to/ArkUI-X-Patch/patches/0001-ace-engine-frame-vsync-and-onidle.patch
-
-cd adapter/android
-git apply -p1 /path/to/ArkUI-X-Patch/patches/0002-adapter-android-touch-and-vsync.patch
-git apply -p1 /path/to/ArkUI-X-Patch/patches/0003-adapter-android-asset-copy-tolerance.patch
-```
-
-或者直接用脚本：
+设置 APP_ROOT 和 ARKUI_ROOT 后使用脚本。Android 适配层是嵌套的独立仓库，其中一处源码采用 CRLF。脚本会对各文件分别处理换行符，避免在 Linux 检出后直接套用补丁失败。
 
 ```bash
-bash /path/to/ArkUI-X-Patch/apply-patches.sh /path/to/arkui-x          # 应用
-bash /path/to/ArkUI-X-Patch/apply-patches.sh -c /path/to/arkui-x       # 只检查（干净源码；已打过补丁时会报 patch does not apply）
-bash /path/to/ArkUI-X-Patch/apply-patches.sh -R /path/to/arkui-x       # 回退
+PATCH="$APP_ROOT/ArkUI-X-Patch"
+bash "$PATCH/apply-patches.sh" -c "$ARKUI_ROOT"  # 在未应用补丁的源码上检查
+bash "$PATCH/apply-patches.sh" "$ARKUI_ROOT"     # 应用一次
+# 仅在需要撤销时执行 bash "$PATCH/apply-patches.sh" -R "$ARKUI_ROOT"
 ```
 
 ---
@@ -59,13 +52,11 @@ bash /path/to/ArkUI-X-Patch/apply-patches.sh -R /path/to/arkui-x       # 回退
 
 ### 4.1 环境
 
-- Ubuntu 22.04（WSL2 可用），JDK 18，Android SDK / NDK 由 `build.sh` 的 prebuilts 提供。
+- Ubuntu 22.04（WSL2 可用），JDK 18。另行安装 Android SDK 和 NDK，版本及依赖见全量内置手册。
 - 参考脚本里显式 export（`bash -c` 不会读 `.bashrc`）：
 
 ```bash
-export DEVTOOLS=$HOME/devtools
-export JAVA_HOME=$DEVTOOLS/jdk-18.0.2
-export ANDROID_HOME=$DEVTOOLS/android-sdk
+export JAVA_HOME ANDROID_HOME
 export ANDROID_SDK_ROOT=$ANDROID_HOME
 export PATH=$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
 ```
@@ -75,7 +66,7 @@ export PATH=$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/
 ### 4.2 首次构建 / 改了 BUILD.gn
 
 ```bash
-cd /path/to/arkui-x
+cd "$ARKUI_ROOT"
 ./build.sh --product-name arkui-x --target-os android
 ```
 
@@ -97,7 +88,9 @@ cd /path/to/arkui-x
 
 ---
 
-## 5. App 侧部署（顺序铁律）
+## 5. 旧版拆分库回填（仅适用于库和 jar 已齐备的基线）
+
+新工程请使用 [清单式准备步骤](docs/全量内置.md#stage)。下方旧脚本只替换已有文件，无法自动补齐缺失组件。第 5 节的 Gradle 产物仍需进行全量内置和签名。
 
 > **先跑 App 构建（hvigor `assembleApp`），再部署 jar 与 .so，最后 gradle。**
 > hvigor 会把官方 SDK 的 jar/.so 回填进 `.arkui-x/android/app/libs`，覆盖自建产物。
@@ -119,9 +112,9 @@ cd /path/to/arkui-x
    白名单外的库若在自建产物里找不到同名文件会直接报错退出（白名单目前只有 App 自带的 `libarkui_node.so`）。
 
    ```bash
-   bash scripts/redeploy-libs-after-hvigor.sh \
-        /path/to/arkui-x/out/arkui-x/arkui-x/linux/arkui-x \
-        /path/to/app/libs/arm64-v8a
+   bash "$PATCH/scripts/redeploy-libs-after-hvigor.sh" \
+        "$SDK" \
+        "$HOST/app/libs/arm64-v8a"
    ```
 4. **恢复 systemres**（**极易漏，漏了就是"组件第一次打开不显示"**）
 
@@ -216,15 +209,22 @@ adb shell dumpsys package <pkg> | grep versionCode
 
 ---
 
-## 8. 目录结构
+## 8. 主要文件
 
 ```
 ArkUI-X-Patch/
 ├── README.md                                  ← 本文件
 ├── apply-patches.sh                           ← 应用/检查/回退补丁
+├── manifest-locked.xml                        ← 锁定多仓提交
 ├── docs/
+│   ├── 全量内置.md                            ← 当前分发流程
 │   └── 原理说明.md                            ← 每个补丁的动机、实测数据、边界
 ├── scripts/
+│   ├── size_inputs.json                       ← 拆分版原生库与 jar 清单
+│   ├── size_stage.py                          ← 准备或校验基线
+│   ├── size_build.sh                          ← 全量内置入口
+│   ├── size_link.py                           ← 工厂表与原生重链接
+│   ├── size_package.py                        ← APK 构建与校验
 │   └── redeploy-libs-after-hvigor.sh          ← hvigor 之后把官方回填的 .so/jar 换回自建版（未命中即失败）
 └── patches/
     ├── 0001-ace-engine-frame-vsync-and-onidle.patch

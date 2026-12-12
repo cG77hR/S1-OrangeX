@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="openharmony" fetch="https://gitcode.com/openharmony" review="https://gitcode.com/openharmony/"/>
+  <remote name="origin" fetch="." review="https://gitcode.com/arkui-x/"/>
+
+  <default remote="origin" revision="master" sync-j="4"/>
+
+  <project name="ability_idl_tool" path="foundation/ability/idl_tool" remote="openharmony" revision="d45cc0a0cf24986b1c4f07a08dc7d6e3a3ee5c3b" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="app_framework" path="foundation/appframework" revision="ed0d071a6329dffafb3c2eda99e80e44952415fe" upstream="master" dest-branch="master"/>
+  <project name="arkcompiler_ets_frontend" path="arkcompiler/ets_frontend" remote="openharmony" revision="4ab60046e326da8348fcbe1d8b4e014d2bc9622f" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkcompiler_ets_runtime" path="arkcompiler/ets_runtime" remote="openharmony" revision="48b1f8a8644869d2a766e6885378bd44ab0ffd06" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkcompiler_runtime_core" path="arkcompiler/runtime_core" remote="openharmony" revision="1262cfed7920f4e3990a1a2c5559666c0dfe6f02" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkcompiler_toolchain" path="arkcompiler/toolchain" remote="openharmony" revision="80817387dc021a1a972a05b70df68530fc953e48" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkui_ace_engine" path="foundation/arkui/ace_engine" remote="openharmony" revision="a09fe92b60e1b5834babc01f49796ef8fdb88ee7" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkui_for_android" path="foundation/arkui/ace_engine/adapter/android" revision="d970315da03fe0be47e641220b0632dd473f28f5" upstream="master" dest-branch="master"/>
+  <project name="arkui_for_ios" path="foundation/arkui/ace_engine/adapter/ios" revision="f525110a745ffda69ecac6a3aa552c5c4ff485d7" upstream="master" dest-branch="master"/>
+  <project name="arkui_napi" path="foundation/arkui/napi" remote="openharmony" revision="9c0795d8ac85fa8c983e0b7f184e8da2355c6836" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="arkxtest" path="test/testfwk/arkxtest" revision="bebabe686a349c857a3f6df5c794d1e182ff0ac8" upstream="master" dest-branch="master"/>
+  <project name="build" remote="openharmony" revision="3538bbf8d45a894884e5729618e656b833988a75" upstream="weekly_20260928" dest-branch="weekly_20260928">
+    <linkfile src="core/gn/dotfile.gn" dest=".gn"/>
+  </project>
+  <project name="build_plugins" revision="151f08307fd04c9eed43ee81de3638b097663d60" upstream="master" dest-branch="master">
+    <linkfile src="build_scripts/build.sh" dest="build.sh"/>
+  </project>
+  <project name="cli" path="developtools/ace_tools" revision="0f99cdc99783a706e28ca0e67772469f855a64a4" upstream="master" dest-branch="master"/>
+  <project name="commonlibrary_c_utils" path="commonlibrary/c_utils" remote="openharmony" revision="6142ac53802cf8738b48ca9e3220cd7f90ed90ed" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="commonlibrary_ets_utils" path="commonlibrary/ets_utils" remote="openharmony" revision="90e467522e018385714d7a10eb231e9ce6e1ab12" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="commonlibrary_memory_utils" path="commonlibrary/memory_utils" remote="openharmony" revision="b1b1625eed671465332e2a920c880dad42d945be" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="commonlibrary_qrcode_generator" path="commonlibrary/qrcode_generator" remote="openharmony" revision="2116312e3eac4caa565de2f44bd76ac5f2aa0627" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="commonlibrary_utils_lite" path="commonlibrary/utils_lite" remote="openharmony" revision="d1b2c5399f99d4980c8580542d314265abe37e9d" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="communication_bluetooth" path="foundation/communication/bluetooth" remote="openharmony" revision="080cba94d13ad028e9484bf797d5dfd0c136d683" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="communication_netmanager_base" path="foundation/communication/netmanager_base" remote="openharmony" revision="a6747b0a1720c1ec4dcfab8a068714a3956926dd" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="communication_netstack" path="foundation/communication/netstack" remote="openharmony" revision="4cf46cb808b159a26f30efd05f94064b1ad8492d" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="community" revision="5f299eb403c7dddb2f964c1913856b8f5e5f76b3" upstream="master" dest-branch="master"/>
+  <project name="developtools_ace_ets2bundle" path="developtools/ace_ets2bundle" remote="openharmony" revision="0dda1e001898c57822780100e5dd1993e0dceeaf" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_ace_js2bundle" path="developtools/ace_js2bundle" remote="openharmony" revision="f702dca90f6f68dc408efc73fde586d5a1ed7667" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_global_resource_tool" path="developtools/global_resource_tool" remote="openharmony" revision="0e5c134b70d5d25c5b7690d072596775bb781fb1" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_hapsigner" path="developtools/hapsigner" remote="openharmony" revision="8ed97090bea25b5272ed0ba892b57232b4508dc0" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_integration_verification" path="developtools/integration_verification" remote="openharmony" revision="0c158defeec9308ff6ad790a9a053e9805193ad3" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_packing_tool" path="developtools/packing_tool" remote="openharmony" revision="498ffd5552a076a491a33b5dae6d6b3a014c6096" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="developtools_profiler" path="developtools/profiler" remote="openharmony" revision="77f7f2ecc2108b87cf6b1bfbd0564c638dde7db4" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="distributeddatamgr_kv_store" path="foundation/distributeddatamgr/kv_store" remote="openharmony" revision="fef9a3dc2501860d956ba2458f9fd452751a7167" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="distributeddatamgr_pasteboard" path="foundation/distributeddatamgr/pasteboard" remote="openharmony" revision="a27c1beaba6800ec791b35218805da7e219154e7" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="distributeddatamgr_preferences" path="foundation/distributeddatamgr/preferences" remote="openharmony" revision="84f8f400f33c4aa5399ceb3e99120d85bcedfd27" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="distributeddatamgr_relational_store" path="foundation/distributeddatamgr/relational_store" remote="openharmony" revision="530b1d732b30d8e6ad1bad4474a5889643774b13" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="distributeddatamgr_udmf" path="foundation/distributeddatamgr/udmf" remote="openharmony" revision="133b89913fd7e78d14afb2ff1affc0e3e66c0e04" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="docs" revision="6d97a0e87dd62f9492e77a927487e94709ee645b" upstream="master" dest-branch="master">
+    <linkfile src="AGENTS.md" dest="AGENTS.md"/>
+  </project>
+  <project name="filemanagement_app_file_service" path="foundation/filemanagement/app_file_service" remote="openharmony" revision="53621c1c6d1e3b1e8cfa461067bc6c03706be5a6" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="filemanagement_file_api" path="foundation/filemanagement/file_api" remote="openharmony" revision="bf2c64797e4c1d53c6d8f93c985a6956599145a5" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="global_resource_management" path="base/global/resource_management" remote="openharmony" revision="6ddf4bcf81a6cb1d21b160aee1d47fede4846690" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="global_system_resources" path="base/global/system_resources" remote="openharmony" revision="df26df28763cd0a3e37b9aa7e6713fa78c667f46" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="graphic_graphic_2d" path="foundation/graphic/graphic_2d" remote="openharmony" revision="1792f66312b62fa8d1b67664c39ece4404034efe" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="graphic_graphic_surface" path="foundation/graphic/graphic_surface" remote="openharmony" revision="f54753cebf6cd0cac7bfd3fd420dd938ab985cee" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="graphic_graphics_effect" path="foundation/graphic/graphics_effect" remote="openharmony" revision="e939dc13eaa469c429a63bc70ff69efd769b2dee" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="hiviewdfx_hilog" path="base/hiviewdfx/hilog" remote="openharmony" revision="d1cae50959fb23b50f932ad1ef6ed00ba1f080a5" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="hiviewdfx_hitrace" path="base/hiviewdfx/hitrace" remote="openharmony" revision="a9716012b5773b5902a993b61f0ca211893bd4cb" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="interface_sdk" path="interface/sdk" revision="6a3fa73a67c72b45a0ae8f7fb966787f18fd079a" upstream="master" dest-branch="master"/>
+  <project name="interface_sdk-js" path="interface/sdk-js" remote="openharmony" revision="bc904c119fd6606cca84b62990558139b0d7b11c" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="msdp_device_status" path="base/msdp/device_status" remote="openharmony" revision="f15d810f1d4292bbcde3ceb033935ffead3658b8" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_audio_framework" path="foundation/multimedia/audio_framework" remote="openharmony" revision="cbe54c27f12d9fc66524ba59ade40598a0d7112d" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_av_codec" path="foundation/multimedia/av_codec" remote="openharmony" revision="4970dba6a36009ea7893fbdbabd85714a6f4ebc8" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_av_session" path="foundation/multimedia/av_session" remote="openharmony" revision="e168a949c7a15f37b7dc938f67c44fd9416f3dfe" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_drm_framework" path="foundation/multimedia/drm_framework" remote="openharmony" revision="4686beb02d6a413c9e16a2fa24db0d3e5651c9eb" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_image_framework" path="foundation/multimedia/image_framework" remote="openharmony" revision="066641f037da75312b54680cf5315208ed8db0f2" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_media_foundation" path="foundation/multimedia/media_foundation" remote="openharmony" revision="4fc13a8323b02aad56f73d5339ffa79b746663d0" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimedia_player_framework" path="foundation/multimedia/player_framework" remote="openharmony" revision="3a5fa8c219bcd8c4fe655930f808b5764e5c9edd" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="multimodalinput_input" path="foundation/multimodalinput/input" remote="openharmony" revision="0040d55de591f5b9c1115dcaa421ca560f05b6d6" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="notification_eventhandler" path="base/notification/eventhandler" remote="openharmony" revision="9c2641763fd4c598637d8f68bd908e5912f96583" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="plugins" revision="495548adc305f42b23bd0fcfa9ea4e605ded463d" upstream="master" dest-branch="master"/>
+  <project name="productdefine" path="productdefine/common" revision="0a605470e7afa34bf8559570e4fcf56b962f9dfa" upstream="master" dest-branch="master"/>
+  <project name="resourceschedule_qos_manager" path="foundation/resourceschedule/qos_manager" remote="openharmony" revision="535173dc9d44f8a2bbd409a5f532352aba59026a" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="samples" revision="97d69cc04b697bf879af30807ebc3200687e80c6" upstream="master" dest-branch="master"/>
+  <project name="security_certificate_framework" path="base/security/certificate_framework" remote="openharmony" revision="e270363a042bf8f0126881c76d1341ad457cc187" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="security_crypto_framework" path="base/security/crypto_framework" remote="openharmony" revision="badeeacff32e5a299bd6e0dc7e49987e6b3718e0" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_MoltenVK" path="third_party/MoltenVK" revision="afb4d3c820597975ea9eda5b3160c3bc8f80cc15" upstream="master" dest-branch="master"/>
+  <project name="third_party_abseil-cpp" path="third_party/abseil-cpp" remote="openharmony" revision="0456d6dfc868a38e0fa533ed6863f4804cd16fa2" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_bounds_checking_function" path="third_party/bounds_checking_function" remote="openharmony" revision="2ae82839ecaaa7d031e66ccbd2076d671acfd615" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_cJSON" path="third_party/cJSON" remote="openharmony" revision="0c2c9dff82cc85539c8362132d7a5f6bf7d1e748" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_css-what" path="third_party/css-what" remote="openharmony" revision="66c986b3597910d384f32d7b098112d2b48d4145" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_curl" path="third_party/curl" remote="openharmony" revision="f044ac3ac942adc9c56efd9a47854a7049a9a78f" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_decimal.js" path="third_party/decimal.js" remote="openharmony" revision="bf09bc4d4a21fb04908413beb320b707bd354251" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_egl" path="third_party/EGL" remote="openharmony" revision="603833f80cf86696641f10baf4c3943b4207f95c" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_expat" path="third_party/expat" remote="openharmony" revision="da3fdb084e0fd899f33a473f75f93ae0215efb17" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_ffmpeg" path="third_party/ffmpeg" remote="openharmony" revision="8d5a3059dab6a1533f1fc45cb99f65b77dde2bd4" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_freetype" path="third_party/freetype" remote="openharmony" revision="846fc004c82182f23770128f57920cefe242bf39" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_googletest" path="third_party/googletest" remote="openharmony" revision="cc04e6f4e30df6a3e1c913ee14ffb30eee203c30" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_harfbuzz" path="third_party/harfbuzz" remote="openharmony" revision="997e635a61463ac895b06bca07cd4abb0056dc67" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_icu" path="third_party/icu" remote="openharmony" revision="391d0c0eee7329caecf4bcbabe5a915b5c667e79" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_jinja2" path="third_party/jinja2" remote="openharmony" revision="1611aa4447699769435f913a3c3753d259c76fdb" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_jsframework" path="third_party/jsframework" remote="openharmony" revision="a21a6f36694c08ac0b83d077577526a7ca086d57" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_json" path="third_party/json" remote="openharmony" revision="82f689380591b58b99578e6744a4f5afd2162084" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_jsoncpp" path="third_party/jsoncpp" remote="openharmony" revision="4c07043b0638d4cadb2be3be49206e27885677f9" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libexif" path="third_party/libexif" remote="openharmony" revision="1ceb72ae6164214ebb319ee7d2f7e276aaf9c886" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libphonenumber" path="third_party/libphonenumber" remote="openharmony" revision="4f4cddeed2db203c2195d0458e52b463cff94529" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libpng" path="third_party/libpng" remote="openharmony" revision="e57b1079564a02a50321ec528aa6e41884979d32" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libuv" path="third_party/libuv" remote="openharmony" revision="9a772139aaf711a9156764a41bcd2fdd476aef5f" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libwebsockets" path="third_party/libwebsockets" remote="openharmony" revision="a172a806054df0584a09ecc7f075c002de8344e9" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_libxml2" path="third_party/libxml2" remote="openharmony" revision="805b206067cdf3cfcd9ba64cde09daad9614c215" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_markupsafe" path="third_party/markupsafe" remote="openharmony" revision="589f6c7a096276eb5dfb75a870308bc7f9ba3518" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_nghttp2" path="third_party/nghttp2" remote="openharmony" revision="f2036c104d3fd1d50fcc826bd19053956016b968" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_node" path="third_party/node" remote="openharmony" revision="d6bfaf5c015d29fee58e3c94f01d463fb87a9497" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_opengles" path="third_party/openGLES" remote="openharmony" revision="dc289477c6640dc441c5fa4e4c78176dcbf26728" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_openssl" path="third_party/openssl" remote="openharmony" revision="4ea1f143d8c778278775ad8177b6ba3ec0558d13" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_parse5" path="third_party/parse5" remote="openharmony" revision="e2741d61789d82093c07ea5e74035a155944f290" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_pcre2" path="third_party/pcre2" remote="openharmony" revision="55345649f818c7627b854f19bc494ef4eed88dbf" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_protobuf" path="third_party/protobuf" remote="openharmony" revision="8043cc376a371af4d9b7451876487374cff93ea9" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_skia" path="third_party/skia" remote="openharmony" revision="c08932f8c3b95553509fe554f0bbb2fbc78a1c15" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_sqlite" path="third_party/sqlite" remote="openharmony" revision="058f127c3d33ba38a78d0b4f095b10f4a301e7a5" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_typescript" path="third_party/typescript" remote="openharmony" revision="b11fa572bb4bb1a592a5d84f5bb6a73f59f5f8cd" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_vma" path="third_party/vma" remote="openharmony" revision="1c70f93048799cadb1c2d96e69046ad6803ca1d5" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_vulkan-headers" path="third_party/vulkan-headers" remote="openharmony" revision="d127ce31b3130272728026526fe75035dfe7829d" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_weex-loader" path="third_party/weex-loader" remote="openharmony" revision="7e94bb435896bd29edd098d7bc845bfc4cf098de" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="third_party_zlib" path="third_party/zlib" remote="openharmony" revision="0a0c45d7e478826b59e67cc613be3e4b6957432c" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="time_time_service" path="base/time/time_service" remote="openharmony" revision="5177d124a7dc79cb3d934b838ec1cc2d40a76582" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="web_webview" path="base/web/webview" remote="openharmony" revision="5fc4660a63c6a3f07e20902b9cc351a0d3289d6f" upstream="weekly_20260928" dest-branch="weekly_20260928"/>
+  <project name="xts" path="test/xts" revision="6efe1ae5f1c4d70cec6b3abd791d6b76b3c178ed" upstream="master" dest-branch="master"/>
+</manifest>

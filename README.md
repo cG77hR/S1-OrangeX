@@ -1,6 +1,8 @@
 # S1-OrangeX (Android)
 本项目为[S1-Orange](https://github.com/wly5556/S1-Orange)的分叉，尝试使用[ArkUI**X**](https://gitcode.com/arkui-x)框架进行跨平台移植。
 
+Android arm64 构建见 [自建 SDK 与全量内置说明](ArkUI-X-Patch/README.md)。其中包含锁定的源码版本、补丁、基线库清单、重链接与 APK 校验脚本。常规 Gradle 产物是优化流程的输入。
+
 ### 项目状态：
   - 🟢已完成移植，代码共通 
   - 🟡跨平台框架存在缺陷，导致部分功能体验不佳。见下文``缺陷备忘``
@@ -105,7 +107,9 @@ Text组件首字符为emoji时，数字变为emoji一般的样式，与emoji等�
     </a>
   </p>
 
-**专为鸿蒙Next开发的 [stage1st.com](https://stage1st.com/) 移动客户端**   
+以下是上游 HarmonyOS NEXT 版本的说明。Android 版按上方自建 SDK 文档构建。
+
+**专为鸿蒙Next开发的 [stage1st.com](https://stage1st.com/) 移动客户端**
 最低SDK版本: **16** （自 1.4.5 版本起不再支持 SDK 12 ~ 15 的设备）
 
 ## 功能
