@@ -1,1 +1,2 @@
 *.sh text eol=lf
+ArkUI-X-Patch/patches/*.patch text eol=lf

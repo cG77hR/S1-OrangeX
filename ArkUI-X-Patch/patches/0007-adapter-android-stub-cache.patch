@@ -1,0 +1,116 @@
+diff --git a/stage/ability/java/src/StageApplicationDelegate.java b/stage/ability/java/src/StageApplicationDelegate.java
+index ca0a143..48f0cf4 100644
+--- a/stage/ability/java/src/StageApplicationDelegate.java
++++ b/stage/ability/java/src/StageApplicationDelegate.java
+@@ -46,8 +46,9 @@ import java.io.BufferedWriter;
+ import java.io.FileNotFoundException;
+ import java.io.File;
+ import java.io.FileReader;
+ import java.io.FileWriter;
++import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+ import java.io.InputStream;
+ import java.io.InputStreamReader;
+ import java.io.IOException;
+@@ -56,8 +57,11 @@ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.List;
+ import java.util.Locale;
++import java.util.zip.CRC32;
++import java.util.zip.ZipEntry;
++import java.util.zip.ZipFile;
+
+ import ohos.ace.adapter.AcePlatformCapability;
+ import ohos.ace.adapter.AceEnv;
+ import ohos.ace.adapter.ALog;
+@@ -132,9 +136,9 @@ public class StageApplicationDelegate {
+     private static final int COUNT_ONE = 1;
+
+     private static final int COUNT_ZERO = 0;
+
+-    private static final int STUB_COPY_BUFFER_SIZE = 8192;
++    private static final int STUB_COPY_BUFFER_SIZE = 65536;
+
+     private static boolean isInitialized = false;
+
+     private static boolean isCopyNativeLibs = false;
+@@ -890,29 +894,62 @@ public class StageApplicationDelegate {
+             ALog.e(LOG_TAG, "extractStubAnFromApk failed to create dir: " + destDir.getPath());
+             return null;
+         }
+
+-        String destPath = filesDir + "/stub/" + archDir + "/stub.an";
+-        File destFile = new File(destPath);
+-        if (destFile.exists() && !destFile.delete()) {
+-            ALog.e(LOG_TAG, "extractStubAnFromApk failed to delete existing file: " + destPath);
+-            return null;
++        File dest = new File(destDir, "stub.an");
++        String assetPath = ASSETS_SUB_PATH + "/stub/" + archDir + "/stub.an";
++        byte[] buffer = new byte[STUB_COPY_BUFFER_SIZE];
++        if (canReuseStub(context, assetPath, dest, buffer)) {
++            ALog.i(LOG_TAG, "Reusing verified stub.an");
++            return dest.getPath();
+         }
+
+-        String assetPath = ASSETS_SUB_PATH + "/stub/" + archDir + "/stub.an";
+-        try (InputStream is = context.getAssets().open(assetPath);
+-            FileOutputStream fos = new FileOutputStream(destPath)) {
+-            byte[] buffer = new byte[STUB_COPY_BUFFER_SIZE];
+-            int len;
+-            while ((len = is.read(buffer)) != -1) {
+-                fos.write(buffer, 0, len);
++        // Publish only a complete file. Other processes may still map the old inode.
++        File temp = null;
++        try {
++            temp = File.createTempFile("stub-", ".tmp", destDir);
++            try (InputStream input = context.getAssets().open(assetPath);
++                FileOutputStream output = new FileOutputStream(temp)) {
++                int len;
++                while ((len = input.read(buffer)) != -1) {
++                    output.write(buffer, 0, len);
++                }
+             }
+-            fos.flush();
+-            return destPath;
++            if (temp.length() == 0 || !temp.renameTo(dest)) {
++                ALog.e(LOG_TAG, "Cannot publish stub.an");
++                return null;
++            }
++            return dest.getPath();
+         } catch (IOException e) {
+-            ALog.e(LOG_TAG, "extractStubAnFromApk failed, assetPath=" + assetPath + ", error: " + e.getMessage());
+-            destFile.delete();
++            ALog.e(LOG_TAG, "Cannot extract stub.an: " + e.getMessage());
+             return null;
++        } finally {
++            if (temp != null && temp.exists() && !temp.delete()) {
++                ALog.w(LOG_TAG, "Cannot remove temporary stub file");
++            }
++        }
++    }
++
++    private boolean canReuseStub(Context context, String assetPath, File dest, byte[] buffer) {
++        if (!dest.isFile() || dest.length() == 0 || context.getApplicationInfo().splitSourceDirs != null) {
++            return false;
++        }
++        // Check the packaged entry itself, including same-version development installs.
++        try (ZipFile apk = new ZipFile(context.getPackageCodePath())) {
++            ZipEntry entry = apk.getEntry("assets/" + assetPath);
++            if (entry == null || entry.getSize() != dest.length()) {
++                return false;
++            }
++            CRC32 crc = new CRC32();
++            try (FileInputStream input = new FileInputStream(dest)) {
++                int len;
++                while ((len = input.read(buffer)) != -1) {
++                    crc.update(buffer, 0, len);
++                }
++            }
++            return crc.getValue() == entry.getCrc();
++        } catch (IOException e) {
++            return false;
+         }
+     }
+
+     /**

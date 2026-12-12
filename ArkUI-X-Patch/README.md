@@ -2,12 +2,12 @@
 
 **当前分发流程**见 [全量内置复现手册](docs/全量内置.md)。手册从锁定源码开始，说明怎样生成基线 APK、复用 Ninja 对象、验证最终 APK 并签名。已经有同批自建 SDK 和拆分版 APK 时可直接从手册第 3 节开始。
 
-下文说明六个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
+下文说明八个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
 
-自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 6 个补丁，以及配套的构建 / 部署 / 验证说明。
+自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 8 个补丁，以及配套的构建 / 部署 / 验证说明。
 目标是让其他开发者拿到官方 ArkUI-X 源码后，能自己打出**同样的引擎**并装进目标 App。
 
-> 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[焦点修复](docs/原理说明.md#keyboard)和[输入法改写修复](docs/原理说明.md#ime)依次升级。
+> 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[焦点修复](docs/原理说明.md#keyboard)、[输入法改写修复](docs/原理说明.md#ime)和[冷启动优化](docs/Android冷启动.md)依次升级。
 
 ---
 
@@ -33,6 +33,8 @@
 | `0004-ace-engine-android-custom-keyboard.patch` | `ace_engine` | Android 编辑中切换自定义键盘，支持空构建器 | 回帖切表情丢选区、返回正文需要点两次 |
 | `0005-ace-engine-android-ime-edit.patch` | `ace_engine` | 按完整文本差异排队执行编辑，再核对选区 | 输入法改写错删、光标跳到末尾 |
 | `0006-adapter-android-ime-batch.patch` | `adapter/android` | 修正批量编辑返回值，保留反向选区 | 批次嵌套与选区回传 |
+| `0007-adapter-android-stub-cache.patch` | `adapter/android` | 核对 stub.an 长度与 CRC，命中时复用 | 每次启动重复解压约 15 MB |
+| `0008-adapter-android-lazy-web-ua.patch` | `adapter/android` | 首次查询时才读取 WebView 默认 User-Agent | 注册插件拖慢首屏 |
 
 各补丁的动机、数据、边界条件见 [docs/原理说明.md](docs/原理说明.md)。
 
@@ -167,13 +169,10 @@ Remove-Item -Recurse -Force .\app\build\intermediates\merged_jni_libs,
 
 产物：`app/build/outputs/apk/release/app-release.apk`。
 
-### 5.1 版本号（改 assets 必须 +1）
+### 5.1 版本号与资源更新
 
-引擎运行时不读 APK 里的 assets，而是读首次安装时解压到
-`/data/user/0/<pkg>/files/arkui-x/` 的副本；**只有 versionCode 变大才会重新解压**。
+发布构建按版本号刷新 `systemres`、各模块的 `resources` 和 `resources.index`。修改这些内容需提高 versionCode，避免旧图标、字体或系统 ABC 与新引擎混用。业务模块的 `ets/modules.abc` 随 APK 更新。0007 对 `stub.an` 单独核对长度和 CRC。
 
-- 改过 `assets/arkui-x` 下任何东西（新增 SVG、abc、resources.index、字体）→ 必须升 `versionCode`，
-  否则设备继续用旧副本，表现为：图标串图、组件第一次不显示第二次正常、改了 ets 却像没生效。
 - gradle 读的是 `assets/arkui-x/entry/module.json` 里的 `app.versionCode`（由 hvigor 从 `AppScope/app.json5` 生成）。
 - versionCode 只能升不能降（`INSTALL_FAILED_VERSION_DOWNGRADE`）。
 
@@ -221,8 +220,10 @@ ArkUI-X-Patch/
 ├── manifest-locked.xml                        ← 锁定多仓提交
 ├── docs/
 │   ├── 全量内置.md                            ← 当前分发流程
-│   └── 原理说明.md                            ← 每个补丁的动机、实测数据、边界
+│   ├── Android冷启动.md                       ← 启动测量与复现
+│   └── 原理说明.md                            ← 0001–0006 的动机、数据与边界
 ├── scripts/
+│   ├── measure_startup.py                     ← Android 列表可见耗时
 │   ├── size_inputs.json                       ← 拆分版原生库与 jar 清单
 │   ├── size_stage.py                          ← 准备或校验基线
 │   ├── size_build.sh                          ← 全量内置入口
@@ -235,5 +236,7 @@ ArkUI-X-Patch/
     ├── 0003-adapter-android-asset-copy-tolerance.patch
     ├── 0004-ace-engine-android-custom-keyboard.patch
     ├── 0005-ace-engine-android-ime-edit.patch
-    └── 0006-adapter-android-ime-batch.patch
+    ├── 0006-adapter-android-ime-batch.patch
+    ├── 0007-adapter-android-stub-cache.patch
+    └── 0008-adapter-android-lazy-web-ua.patch
 ```

@@ -1,0 +1,76 @@
+diff --git a/capability/java/src/ohos/ace/adapter/capability/web/AceWebPluginAosp.java b/capability/java/src/ohos/ace/adapter/capability/web/AceWebPluginAosp.java
+index 18e8fc75..5e89c901 100644
+--- a/capability/java/src/ohos/ace/adapter/capability/web/AceWebPluginAosp.java
++++ b/capability/java/src/ohos/ace/adapter/capability/web/AceWebPluginAosp.java
+@@ -76,8 +76,6 @@ public class AceWebPluginAosp extends AceWebPluginBase {
+
+     private static final long DEFAULT_USER_AGENT_TIMEOUT_MS = 1000L;
+
+-    private static final Object DEFAULT_USER_AGENT_LOCK = new Object();
+-
+     private static volatile String cachedDefaultUserAgent = null;
+
+     private final AtomicLong nextMapid = new AtomicLong(0L);
+@@ -94,29 +92,30 @@ public class AceWebPluginAosp extends AceWebPluginBase {
+         this.context = context;
+         this.rootView = view;
+         dataBase = WebDataBaseManager.getInstance(context);
+-        ensureDefaultUserAgent(context);
+     }
+
+-    private static void ensureDefaultUserAgent(Context context) {
+-        if (cachedDefaultUserAgent != null || context == null) {
+-            return;
+-        }
+-        synchronized (DEFAULT_USER_AGENT_LOCK) {
+-            if (cachedDefaultUserAgent == null) {
+-                cachedDefaultUserAgent = loadDefaultUserAgentOnMainThread(context);
++    // Only called on the main looper. Never hold a lock while waiting for that looper.
++    private static String readDefaultUserAgent(Context context) {
++        if (cachedDefaultUserAgent == null) {
++            try {
++                cachedDefaultUserAgent = WebSettings.getDefaultUserAgent(context);
++            } catch (RuntimeException e) {
++                ALog.w(LOG_TAG, "Cannot obtain the default user agent");
++                return "";
+             }
+         }
++        return cachedDefaultUserAgent;
+     }
+
+     private static String loadDefaultUserAgentOnMainThread(Context context) {
+         if (Looper.myLooper() == Looper.getMainLooper()) {
+-            return WebSettings.getDefaultUserAgent(context);
++            return readDefaultUserAgent(context);
+         }
+         final String[] userAgent = new String[1];
+         CountDownLatch latch = new CountDownLatch(1);
+         new Handler(Looper.getMainLooper()).post(() -> {
+             try {
+-                userAgent[0] = WebSettings.getDefaultUserAgent(context);
++                userAgent[0] = readDefaultUserAgent(context);
+             } finally {
+                 latch.countDown();
+             }
+@@ -127,6 +126,7 @@ public class AceWebPluginAosp extends AceWebPluginBase {
+                 return null;
+             }
+         } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
+             ALog.e(LOG_TAG, "get default user agent interrupted");
+             return null;
+         }
+@@ -162,7 +162,12 @@ public class AceWebPluginAosp extends AceWebPluginBase {
+      * @return the default user agent string, or empty string if unavailable
+      */
+     public String getDefaultUserAgent() {
+-        return cachedDefaultUserAgent != null ? cachedDefaultUserAgent : "";
++        // Registering the plugin should not start WebView on every native-only page.
++        String value = cachedDefaultUserAgent;
++        if (value == null && context != null) {
++            value = loadDefaultUserAgentOnMainThread(context);
++        }
++        return value != null ? value : "";
+     }
+
+     @Override

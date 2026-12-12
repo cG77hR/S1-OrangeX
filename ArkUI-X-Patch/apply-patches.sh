@@ -66,6 +66,8 @@ run "$ADAPTER" "$PATCHES/0003-adapter-android-asset-copy-tolerance.patch"     "$
 run "$ACE"     "$PATCHES/0004-ace-engine-android-custom-keyboard.patch"       "$MODE"
 run "$ACE"     "$PATCHES/0005-ace-engine-android-ime-edit.patch"              "$MODE"
 run "$ADAPTER" "$PATCHES/0006-adapter-android-ime-batch.patch"               "$MODE"
+run "$ADAPTER" "$PATCHES/0007-adapter-android-stub-cache.patch"              "$MODE"
+run "$ADAPTER" "$PATCHES/0008-adapter-android-lazy-web-ua.patch"             "$MODE"
 
 if [ "$MODE" = "apply" ]; then
   echo
