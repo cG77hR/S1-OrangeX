@@ -34,7 +34,7 @@ Android arm64 构建见 [自建 SDK 与全量内置说明](ArkUI-X-Patch/README.
 | getComponentSnapshot           | 🔴        | 🔴              | 🔴        | 🟢        | 长截图依赖的API                                                                                                                                                  |
 | 界面安全区size监听                    | 🟡        | 🟡              | 🟡        | 🟢        | 桥接到Android API                                                                                                                                             |
 | deviceInfo.apiAvailable        |           |                 |           | 🟡        | SDK26 beta1 中虽然文档标注支持跨平台，但实际不可调用；当前以 `deviceInfo.sdkApiVersion >= x` 作为替代判断                                                                                |
-| focusControl.requestFocus      | 🟡        | 🟢              |           | 🟢        | 回帖页切到工具态时 `hideSoftKeyboard()` 会让 textarea blur 并清掉选区（光标/把柄消失），需在 blur 后用它把输入框 focus 回来；待恢复的选区要在调用 `hideSoftKeyboard()` 之前存好。同步的 `getUIContext().getFocusController().requestFocus` 不支持 arkuix，不可用。 |
+| TextArea.customKeyboard | | | | 🟢 | Android 依赖 [SDK 补丁 0004](ArkUI-X-Patch/docs/原理说明.md#keyboard)。回帖切表情保留选区，点正文一次唤回系统键盘。 |
 
 🔴：问题不可绕过
 🟡：问题可绕过

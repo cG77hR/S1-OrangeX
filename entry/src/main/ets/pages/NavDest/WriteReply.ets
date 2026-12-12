@@ -29,11 +29,9 @@ import { PropKey, SafeArea } from '../../common/Constants'
 import { PostSignature } from '../../common/PostSignature'
 import { ShowToast } from '../../ArkUIX/Utils/ShowToast'
 import { PlatformInfo, PlatformTypeEnum } from '../../ArkUIX/PlatformInfo'
-import { PlatformBridge } from '../../ArkUIX/BridgeFunction'
 import { dupTextRange } from '../../common/TextUtil'
 import { bbCodeSerializer, markdownParser } from '../../common/ThreadPostContentSerializer'
 import { openWriteReplyPreview, WriteReplyPreviewParam } from './WriteReplyPreview'
-import hilog from '@ohos.hilog'
 
 export enum WriteReplyMode {
   NEW_THREAD,
@@ -103,8 +101,6 @@ export const TOOL_BAR_HEIGHT = 48
 const REPLY_MIN_INTERVAL = 1000 // ms
 const REPLY_NOTIFICATION_MAX_LENGTH = 100
 
-const TEXTAREA_ID = 'TEXTAREA_ID'
-
 interface PostFormatterBlock {
   img: ResourceStr
   name: string
@@ -164,7 +160,6 @@ export struct WriteReply {
   popped: boolean = false
   selection?: TextRange = undefined
   selectionRePos?: TextRange = undefined
-  selectionRePosWhenBlur?: TextRange = undefined
 
   updateKeyboardExpendHeight() {
     if (this.keyboardHeight > 0) {
@@ -179,9 +174,6 @@ export struct WriteReply {
   onShowToolsChanged() {
     if (this.showTools) {
       this.toolPanelHeight = this.toolPanelOriginHeight()
-    } else {
-      // 工具栏关闭后无需再 blur 回焦，清掉标记避免后续 blur 时抢焦点
-      this.selectionRePosWhenBlur = undefined
     }
   }
 
@@ -194,20 +186,7 @@ export struct WriteReply {
       this.toolPanelHeight = Math.max(origin, this.containerHeight - 300)
     } else {
       this.showTools = false
-      if (PlatformInfo.getPlatform() != PlatformTypeEnum.HARMONYOS) {
-        // HOS 移除 customKeyboard 后系统 ime 会自动回来；Android 不会，需要主动 focus 输入框
-        setTimeout(() => focusControl.requestFocus(TEXTAREA_ID), 0)
-      }
     }
-  }
-
-  /**
-   * 工具面板是否锚定系统键盘高度（锚定时高度由键盘决定，不参与拖拽）。
-   * HOS 用空的 customKeyboard 顶掉系统键盘，keyboardHeight 归 0 后即为自由高度；
-   * Android 打开工具栏时会主动 hideSoftKeyboard，keyboardHeight 不反映面板状态，一律按自由高度处理。
-   */
-  toolsPanelAnchoredToKeyboard(): boolean {
-    return PlatformInfo.getPlatform() == PlatformTypeEnum.HARMONYOS && this.keyboardHeight > 0
   }
 
   onEditorFocus() {
@@ -217,8 +196,8 @@ export struct WriteReply {
       } else {
         this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
       }
-      this.focusedEditorCount++
     }
+    this.focusedEditorCount++
   }
 
   onEditorBlur() {
@@ -391,12 +370,6 @@ export struct WriteReply {
       if (!this.showTools) {
         this.showTools = true
         this.toolPanelController.changeIndex(index, false)
-        if (PlatformInfo.getPlatform() != PlatformTypeEnum.HARMONYOS) {
-          // 隐藏android系统键盘会让 textarea blur 并清掉选区，需在 blur 时主动 focus 回来、
-          // focus 后再复原选区（见 onBlur/onFocus）；待恢复的选区要在 hideSoftKeyboard 前存好
-          this.selectionRePosWhenBlur = dupTextRange(this.selection)
-          PlatformBridge.hideSoftKeyboard()
-        }
       } else {
         this.toolPanelController.changeIndex(index, true)
       }
@@ -610,7 +583,6 @@ export struct WriteReply {
               controller: this.controller,
               placeholder: '写点内容吧...',
             })
-              .id(TEXTAREA_ID)
               .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
               .fontColor(contentTextColor(this.appState, this.appTheme.isDark))
               .customKeyboard(this.showTools ? this.blankKeyboard() : undefined)
@@ -634,17 +606,6 @@ export struct WriteReply {
               .onTextSelectionChange((start, end) => {
                 this.selection = {
                   start, end
-                }
-              })
-              .onFocus(() => {
-                if (this.selectionRePosWhenBlur !== undefined) {
-                  this.controller.setTextSelection(this.selectionRePosWhenBlur.start, this.selectionRePosWhenBlur.end)
-                  this.selectionRePosWhenBlur = undefined
-                }
-              })
-              .onBlur(() => {
-                if (this.selectionRePosWhenBlur !== undefined) {
-                  focusControl.requestFocus(TEXTAREA_ID)
                 }
               })
               .lineSpacing({
@@ -716,7 +677,7 @@ export struct WriteReply {
         .zIndex(100)
         .gesture(PanGesture({ direction: PanDirection.Vertical })
           .onActionStart(() => {
-            if (this.showTools && !this.toolsPanelAnchoredToKeyboard()) {
+            if (this.showTools && this.keyboardHeight === 0) {
               this.draggingToolPanel = true
               this.toolPanelDragStartHeight = this.toolPanelHeight
             }
@@ -863,7 +824,7 @@ export struct WriteReply {
           .backgroundColor(this.appTheme.backgroundTertiary)
           .expandSafeArea([SafeAreaType.KEYBOARD, SafeAreaType.SYSTEM])
           .height(this.showTools ?
-            (this.toolsPanelAnchoredToKeyboard() ? px2vp(this.keyboardExpendHeight) : this.toolPanelHeight) :
+            (this.keyboardHeight > 0 ? px2vp(this.keyboardExpendHeight) : this.toolPanelHeight) :
             this.keyboardHeight === 0 ? px2vp(this.bottomRectHeight) : (
               PlatformInfo.getPlatform() == PlatformTypeEnum.HARMONYOS ? 0 : px2vp(this.keyboardHeight)
             ))

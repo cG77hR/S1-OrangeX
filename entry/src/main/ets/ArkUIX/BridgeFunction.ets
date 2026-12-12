@@ -9,7 +9,6 @@ enum BridgeFunction {
   shareImage = "shareImage",
   setWindowSystemBarProperties = "setWindowSystemBarProperties",
   onWindowInsetsListener = "onWindowInsetsListener",
-  hideSoftKeyboard = "hideSoftKeyboard",
   photoViewPicker = "photoViewPicker",
   onPhotoPickerResult = "onPhotoPickerResult",
   onUiModeChanged = "onUiModeChanged",
@@ -100,11 +99,6 @@ class PlatformBridgeClass {
   async setWindowSystemBarProperties(isDarkFont: boolean) {
     const impl = await this.getImpl()
     return impl.callMethod(BridgeFunction.setWindowSystemBarProperties, isDarkFont)
-  }
-
-  async hideSoftKeyboard() {
-    const impl = await this.getImpl()
-    return impl.callMethod(BridgeFunction.hideSoftKeyboard)
   }
 
   async photoViewPicker(callback: (uris: string[]) => void) {

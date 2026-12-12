@@ -31,9 +31,6 @@ import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -443,15 +440,6 @@ public class Bridge extends BridgePlugin implements IMessageListener, IMethodRes
             }
             decorView.setSystemUiVisibility(flags);
         }
-    }
-
-    public void hideSoftKeyboard() {
-        if (!(context instanceof android.app.Activity)) {
-            return;
-        }
-        Activity activity = (Activity) context;
-        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
-        controller.hide(WindowInsetsCompat.Type.ime());
     }
 
     public void photoViewPicker() {

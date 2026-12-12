@@ -2,12 +2,12 @@
 
 **当前分发流程**见 [全量内置复现手册](docs/全量内置.md)。手册从锁定源码开始，说明怎样生成基线 APK、复用 Ninja 对象、验证最终 APK 并签名。已经有同批自建 SDK 和拆分版 APK 时可直接从手册第 3 节开始。
 
-下文说明三个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
+下文说明四个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
 
-自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 3 个补丁，以及配套的构建 / 部署 / 验证说明。
+自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 4 个补丁，以及配套的构建 / 部署 / 验证说明。
 目标是让其他开发者拿到官方 ArkUI-X 源码后，能自己打出**同样的引擎**并装进目标 App。
 
-> 补丁只改引擎侧（C++ / Java），**不需要改 App 的 ets 代码**。
+> 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[增量升级说明](docs/原理说明.md#keyboard)操作。
 
 ---
 
@@ -30,6 +30,7 @@
 | `0001-ace-engine-frame-vsync-and-onidle.patch` | `ace_engine` | ① 帧头预请求下一帧 vsync；② `OnIdle` 给 JS UINode 清理设 1ms 单帧上限；③ 触摸目标时刻超前时改用有界外插（≤8ms），并修正插值斜率单位 | 拖动时掉帧 / 帧尾被维护任务吃掉 / 滚动条拖动累积滞后 |
 | `0002-adapter-android-touch-and-vsync.patch` | `adapter/android` | ① vsync 请求去重 + 动态刷新周期；② 触摸回调已在 UI 线程时直接执行，不再 PostTask；③ 触摸坐标改用浮点接口 | 触摸响应慢 1.5~2.5ms / 高刷设备按 60Hz 排帧 / 插值精度不足 |
 | `0003-adapter-android-asset-copy-tolerance.patch` | `adapter/android` | `StageApplicationDelegate` 拷贝 assets 时，模块缺少 `resources(.index)` 只跳过、不判失败 | versionCode 永远不落盘 → 每次启动重复解压几十 MB |
+| `0004-ace-engine-android-custom-keyboard.patch` | `ace_engine` | Android 编辑中切换自定义键盘，支持空构建器 | 回帖切表情丢选区、返回正文需要点两次 |
 
 各补丁的动机、数据、边界条件见 [docs/原理说明.md](docs/原理说明.md)。
 
@@ -229,5 +230,6 @@ ArkUI-X-Patch/
 └── patches/
     ├── 0001-ace-engine-frame-vsync-and-onidle.patch
     ├── 0002-adapter-android-touch-and-vsync.patch
-    └── 0003-adapter-android-asset-copy-tolerance.patch
+    ├── 0003-adapter-android-asset-copy-tolerance.patch
+    └── 0004-ace-engine-android-custom-keyboard.patch
 ```

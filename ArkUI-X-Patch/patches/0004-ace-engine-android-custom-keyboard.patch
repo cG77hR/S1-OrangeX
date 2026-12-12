@@ -1,0 +1,50 @@
+diff --git a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+index ed11bb0a2b7..508c09bb3d7 100644
+--- a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
++++ b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+@@ -13391,6 +13391,15 @@ void TextFieldPattern::SetCustomKeyboard(const std::function<void()>&& keyboardB
+     auto host = GetHost();
+     FREE_NODE_CHECK(host, SetCustomKeyboard,
+         std::move(keyboardBuilder));  // call SetCustomKeyboardWithNodeMultiThread() by multi thread
++#if defined(ANDROID_PLATFORM)
++    // An empty builder suppresses the IME without mounting an overlay.
++    // Removing it must still restore the IME for the active editor.
++    if (customKeyboardBuilder_ && !keyboardBuilder && !isCustomKeyboardAttached_ && HasFocus() && isEdit_) {
++        customKeyboardBuilder_ = nullptr;
++        RequestKeyboardNotByFocusSwitch(RequestKeyboardReason::CUSTOM_KEYBOARD);
++        return;
++    }
++#endif
+     if (customKeyboardBuilder_ && isCustomKeyboardAttached_ && !keyboardBuilder) {
+         // close customKeyboard and request system keyboard
+         CloseCustomKeyboard();
+@@ -13409,6 +13418,14 @@ void TextFieldPattern::SetCustomKeyboard(const std::function<void()>&& keyboardB
+             StartTwinkling();
+             return;
+         }
++#elif defined(ANDROID_PLATFORM)
++        // Android tracks the IME connection per instance, not in imeShown_.
++        // RequestCustomKeyboard detaches that connection before hiding the IME.
++        if (HasFocus() && isEdit_) {
++            customKeyboardBuilder_ = keyboardBuilder;
++            RequestKeyboardNotByFocusSwitch(RequestKeyboardReason::CUSTOM_KEYBOARD);
++            return;
++        }
+ #endif
+     }
+     customKeyboardBuilder_ = keyboardBuilder;
+@@ -13449,6 +13466,14 @@ void TextFieldPattern::SetCustomKeyboardWithNode(const RefPtr<UINode>& keyboardB
+             StartTwinkling();
+             return;
+         }
++#elif defined(ANDROID_PLATFORM)
++        // Android tracks the IME connection per instance, not in imeShown_.
++        // RequestCustomKeyboard detaches that connection before hiding the IME.
++        if (HasFocus() && isEdit_) {
++            customKeyboard_ = keyboardBuilder;
++            RequestKeyboardNotByFocusSwitch(RequestKeyboardReason::CUSTOM_KEYBOARD);
++            return;
++        }
+ #endif
+     }
+     customKeyboard_ = keyboardBuilder;
