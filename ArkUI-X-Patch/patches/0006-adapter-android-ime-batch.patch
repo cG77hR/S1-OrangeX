@@ -1,0 +1,59 @@
+diff --git a/capability/java/src/ohos/ace/adapter/capability/editing/InputConnectionWrapper.java b/capability/java/src/ohos/ace/adapter/capability/editing/InputConnectionWrapper.java
+index 2a0b97ad..6b48df68 100644
+--- a/capability/java/src/ohos/ace/adapter/capability/editing/InputConnectionWrapper.java
++++ b/capability/java/src/ohos/ace/adapter/capability/editing/InputConnectionWrapper.java
+@@ -130,15 +130,20 @@ class InputConnectionWrapper extends BaseInputConnection {
+     @Override
+     public boolean beginBatchEdit() {
+         batchCount++;
+-        return super.beginBatchEdit();
++        super.beginBatchEdit();
++        return true;
+     }
+
+     @Override
+     public boolean endBatchEdit() {
+-        boolean result = super.endBatchEdit();
+-        batchCount--;
+-        onStateUpdated();
+-        return result;
++        if (batchCount == 0) {
++            return false;
++        }
++        super.endBatchEdit();
++        if (--batchCount == 0) {
++            onStateUpdated();
++        }
++        return batchCount > 0;
+     }
+
+     @Override
+@@ -335,8 +340,9 @@ class InputConnectionWrapper extends BaseInputConnection {
+             pendingNewLineSync = false;
+             return;
+         }
+-        delegate.updateEditingState(clientId, editable.toString(), selectionStart, selectionEnd, composingStart,
+-            composingEnd);
++        // Android allows a reversed selection. The ArkUI delegate expects ordered bounds.
++        delegate.updateEditingState(clientId, editable.toString(), Math.min(selectionStart, selectionEnd),
++            Math.max(selectionStart, selectionEnd), composingStart, composingEnd);
+     }
+
+     /**
+diff --git a/capability/java/src/ohos/ace/adapter/capability/editing/TextInputPluginAosp.java b/capability/java/src/ohos/ace/adapter/capability/editing/TextInputPluginAosp.java
+index 8e08e0a1..9aa5bda1 100644
+--- a/capability/java/src/ohos/ace/adapter/capability/editing/TextInputPluginAosp.java
++++ b/capability/java/src/ohos/ace/adapter/capability/editing/TextInputPluginAosp.java
+@@ -281,7 +281,11 @@ public class TextInputPluginAosp extends TextInputPluginBase implements TextInpu
+             wrapper.clearPendingNewLineSync();
+         }
+         if (!isRestartInputPending && state.getText().equals(editable.toString())) {
+-            applyStateToSelection(state);
++            // ArkUI echoes ordered bounds. Keep the IME anchor if only the direction differs.
++            if (state.getSelectionStart() != Selection.getSelectionEnd(editable)
++                || state.getSelectionEnd() != Selection.getSelectionStart(editable)) {
++                applyStateToSelection(state);
++            }
+
+             // Sync selection with the virtual View.
+             if (imm != null) {

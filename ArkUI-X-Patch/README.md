@@ -2,12 +2,12 @@
 
 **当前分发流程**见 [全量内置复现手册](docs/全量内置.md)。手册从锁定源码开始，说明怎样生成基线 APK、复用 Ninja 对象、验证最终 APK 并签名。已经有同批自建 SDK 和拆分版 APK 时可直接从手册第 3 节开始。
 
-下文说明四个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
+下文说明六个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
 
-自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 4 个补丁，以及配套的构建 / 部署 / 验证说明。
+自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 6 个补丁，以及配套的构建 / 部署 / 验证说明。
 目标是让其他开发者拿到官方 ArkUI-X 源码后，能自己打出**同样的引擎**并装进目标 App。
 
-> 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[增量升级说明](docs/原理说明.md#keyboard)操作。
+> 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[焦点修复](docs/原理说明.md#keyboard)和[输入法改写修复](docs/原理说明.md#ime)依次升级。
 
 ---
 
@@ -31,6 +31,8 @@
 | `0002-adapter-android-touch-and-vsync.patch` | `adapter/android` | ① vsync 请求去重 + 动态刷新周期；② 触摸回调已在 UI 线程时直接执行，不再 PostTask；③ 触摸坐标改用浮点接口 | 触摸响应慢 1.5~2.5ms / 高刷设备按 60Hz 排帧 / 插值精度不足 |
 | `0003-adapter-android-asset-copy-tolerance.patch` | `adapter/android` | `StageApplicationDelegate` 拷贝 assets 时，模块缺少 `resources(.index)` 只跳过、不判失败 | versionCode 永远不落盘 → 每次启动重复解压几十 MB |
 | `0004-ace-engine-android-custom-keyboard.patch` | `ace_engine` | Android 编辑中切换自定义键盘，支持空构建器 | 回帖切表情丢选区、返回正文需要点两次 |
+| `0005-ace-engine-android-ime-edit.patch` | `ace_engine` | 按完整文本差异排队执行编辑，再核对选区 | 输入法改写错删、光标跳到末尾 |
+| `0006-adapter-android-ime-batch.patch` | `adapter/android` | 修正批量编辑返回值，保留反向选区 | 批次嵌套与选区回传 |
 
 各补丁的动机、数据、边界条件见 [docs/原理说明.md](docs/原理说明.md)。
 
@@ -231,5 +233,7 @@ ArkUI-X-Patch/
     ├── 0001-ace-engine-frame-vsync-and-onidle.patch
     ├── 0002-adapter-android-touch-and-vsync.patch
     ├── 0003-adapter-android-asset-copy-tolerance.patch
-    └── 0004-ace-engine-android-custom-keyboard.patch
+    ├── 0004-ace-engine-android-custom-keyboard.patch
+    ├── 0005-ace-engine-android-ime-edit.patch
+    └── 0006-adapter-android-ime-batch.patch
 ```

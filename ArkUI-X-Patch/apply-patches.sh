@@ -64,6 +64,8 @@ run "$ACE"     "$PATCHES/0001-ace-engine-frame-vsync-and-onidle.patch"        "$
 run "$ADAPTER" "$PATCHES/0002-adapter-android-touch-and-vsync.patch"          "$MODE"
 run "$ADAPTER" "$PATCHES/0003-adapter-android-asset-copy-tolerance.patch"     "$MODE"
 run "$ACE"     "$PATCHES/0004-ace-engine-android-custom-keyboard.patch"       "$MODE"
+run "$ACE"     "$PATCHES/0005-ace-engine-android-ime-edit.patch"              "$MODE"
+run "$ADAPTER" "$PATCHES/0006-adapter-android-ime-batch.patch"               "$MODE"
 
 if [ "$MODE" = "apply" ]; then
   echo

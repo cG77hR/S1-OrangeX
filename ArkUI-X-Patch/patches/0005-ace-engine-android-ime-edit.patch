@@ -1,0 +1,166 @@
+diff --git a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+index 508c09b..6972bdc 100644
+--- a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
++++ b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+@@ -876,6 +876,25 @@ void TextFieldPattern::HandleInputOperations()
+                 break;
+         }
+     }
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++    // Accept the final IME selection only if filters and callbacks accepted
++    // the text. An unchanged echo must not dismiss the user's selection menu.
++    auto pending = std::move(editingValue_);
++    if (pending && HasFocus() && contentController_->GetTextUtf16Value() == UtfUtils::Str8DebugToStr16(pending->text)) {
++        auto start = pending->selection.GetStart();
++        auto end = pending->selection.GetEnd();
++        if (start != selectController_->GetStartIndex() || end != selectController_->GetEndIndex()) {
++            CloseSelectOverlay(true);
++            UpdateSelection(start, end);
++            showSelect_ = start != end;
++            if (showSelect_) {
++                StopTwinkling();
++            } else {
++                TwinklingByFocus();
++            }
++        }
++    }
++#endif
+ }
+
+ void TextFieldPattern::SetPlaceholderStyledString(const RefPtr<SpanString>& value)
+@@ -1139,7 +1158,9 @@ bool TextFieldPattern::CheckAttachInput()
+ void TextFieldPattern::UpdateCaretInfoToController(bool forceUpdate)
+ {
+     CHECK_NULL_VOID(HasFocus());
+-#if defined(CROSS_PLATFORM)
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++    CHECK_NULL_VOID(!editingValue_);
++#elif defined(CROSS_PLATFORM)
+ #if defined(IOS_PLATFORM)
+     if (editingValue_ && editingValue_->selection.IsValid() &&
+         editingValue_->selection.GetEnd() < selectController_->GetCaretIndex()) {
+@@ -7385,6 +7406,11 @@ void TextFieldPattern::RecordSubmitEvent() const
+
+ void TextFieldPattern::UpdateEditingValue(const std::shared_ptr<TextEditingValue>& value, bool needFireChangeEvent)
+ {
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++    // Android supplies the entire Editable. Apply the edit through the normal
++    // command queue, where filters and length limits run against the real range.
++    HandleEditingEventCrossPlatform(value);
++#else
+     auto result = UtfUtils::Str8DebugToStr16(value->text);
+ #if !defined(ENABLE_STANDARD_INPUT)
+     auto layoutProperty = GetLayoutProperty<TextFieldLayoutProperty>();
+@@ -7417,6 +7443,7 @@ void TextFieldPattern::UpdateEditingValue(const std::shared_ptr<TextEditingValue
+     CHECK_NULL_VOID(host);
+
+     host->MarkDirtyNode(PROPERTY_UPDATE_MEASURE_SELF_AND_PARENT);
++#endif
+ }
+
+ void TextFieldPattern::ProcessPendingCaretEvent()
+@@ -7489,7 +7516,49 @@ bool TextFieldPattern::HandleCrossPlatformDeleteEvent(const std::shared_ptr<Text
+
+ bool TextFieldPattern::HandleEditingEventCrossPlatform(const std::shared_ptr<TextEditingValue>& value)
+ {
+-#ifdef CROSS_PLATFORM
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++    auto host = GetHost();
++    CHECK_NULL_RETURN(host && HasFocus() && isEdit_ && !IsDragging() && focusIndex_ == FocuseIndex::TEXT, true);
++    const auto next = UtfUtils::Str8DebugToStr16(value->text);
++    if (!value->selection.IsValid() || value->selection.GetEnd() > static_cast<int32_t>(next.size())) {
++        return true;
++    }
++    // Several batches may arrive before layout executes the queued commands.
++    // Diff against the last queued snapshot, not a stale caret or the last commit.
++    auto previous = std::move(editingValue_);
++    const auto queued = previous ? UtfUtils::Str8DebugToStr16(previous->text) : std::u16string();
++    const auto& before = previous ? queued : contentController_->GetTextUtf16Value();
++    editingValue_ = value;
++    if (before == next) {
++        host->MarkDirtyNode(PROPERTY_UPDATE_MEASURE_SELF);
++        return true;
++    }
++    size_t start = 0;
++    size_t end = before.size();
++    size_t nextEnd = next.size();
++    while (start < end && start < nextEnd && before[start] == next[start]) {
++        ++start;
++    }
++    // Do not split a surrogate pair when replacing emoji with a common half.
++    if (start > 0 && before[start - 1] >= 0xD800 && before[start - 1] <= 0xDBFF) {
++        --start;
++    }
++    while (end > start && nextEnd > start && before[end - 1] == next[nextEnd - 1]) {
++        --end;
++        --nextEnd;
++    }
++    if (end < before.size() && before[end] >= 0xDC00 && before[end] <= 0xDFFF) {
++        ++end;
++        ++nextEnd;
++    }
++    InputCommandInfo command;
++    command.reason = InputReason::IME;
++    command.deleteRange = { static_cast<int32_t>(start), static_cast<int32_t>(end) };
++    command.insertOffset = static_cast<int32_t>(end);
++    command.insertValue = next.substr(start, nextEnd - start);
++    AddInputCommand(command);
++    return true;
++#elif defined(CROSS_PLATFORM)
+     if (HandleCrossPlatformDeleteEvent(value)) {
+         return true;
+     }
+@@ -7498,21 +7567,6 @@ bool TextFieldPattern::HandleEditingEventCrossPlatform(const std::shared_ptr<Tex
+     if (value->discardedMarkedText) {
+         return false;
+     }
+-#endif
+-#ifdef ANDROID_PLATFORM
+-    if (value->appendText.empty()) {
+-        // update cursor position only
+-        if (value->selection.IsValid() && value->selection.GetStart() == value->selection.GetEnd() &&
+-            !value->text.empty()) {
+-            inputOperations_.emplace(InputOperation::CARET_SET);
+-            CaretSetInfo info = { .pos = value->selection.GetEnd(), .text = value->text};
+-            caretMoveOperation_.emplace(info);
+-            auto host = GetHost();
+-            CHECK_NULL_RETURN(host, true);
+-            host->MarkDirtyNode(PROPERTY_UPDATE_MEASURE_SELF);
+-        }
+-        return true;
+-    }
+ #endif
+     InsertValue(UtfUtils::Str8DebugToStr16(value->appendText), true);
+     return true;
+@@ -13136,6 +13190,11 @@ void TextFieldPattern::ExecuteInputCommand(const InputCommandInfo& info)
+     auto end = info.deleteRange.end;
+     auto insertValue = info.insertValue;
+     auto caretIndex = info.insertOffset;
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++    if (info.reason == InputReason::IME && end > static_cast<int32_t>(contentController_->GetTextUtf16Value().size())) {
++        return;
++    }
++#endif
+     auto originCaretIndex =
+             TextRange { selectController_->GetFirstHandleIndex(), selectController_->GetSecondHandleIndex() };
+     auto triggerEditCallbacks = info.reason == InputReason::IME || info.reason == InputReason::AI_WRITE ||
+@@ -13157,8 +13216,19 @@ void TextFieldPattern::ExecuteInputCommand(const InputCommandInfo& info)
+         if (triggerEditCallbacks) {
+             isDelete = BeforeIMEDeleteValue(deleteValue, TextDeleteDirection::BACKWARD, end);
+         }
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++        if (info.reason == InputReason::IME && !isDelete) {
++            return;
++        }
++#endif
+         contentController_->erase(start, end - start);
+         selectController_->UpdateCaretIndex(start);
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++        if (info.reason == InputReason::IME && insertValue.empty()) {
++            caretIndex = start;
++            HandleDeleteOnCounterScene();
++        }
++#endif
+         if (triggerEditCallbacks && isDelete) {
+             AfterIMEDeleteValue(deleteValue, TextDeleteDirection::BACKWARD);
+         }
