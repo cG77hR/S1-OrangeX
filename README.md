@@ -13,7 +13,7 @@ Android arm64 构建见 [自建 SDK 与全量内置说明](ArkUI-X-Patch/README.
 |--------------------------------|-----------|-----------------|-----------|-----------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 相对时间格式化功能异常                    | 🟢        | 🟢              | 🔴        | 🟢        | 日志：[intl_addon.cpp      (FormatRelativeTime)] Get RelativeTimeFormat object failed                                                                         |
 | Text仅包含西文内容时，字重变得极细            | 🟢        | 🟢              | 🔴        | 🟢        | 中西文混合的内容没有这个问题                                                                                                                                             |
-| 子线程中无法访问vp2px                  | 🔴        | 🔴              |           |           | 并发线程内未定义vp2px等全局api；hos中子线程可访问全局api                                                                                                                        |
+| TaskPool 中访问 vp2px | 🔴 | 🔴 | | 🟢 | 当前 SDK26 Android 构建可使用 OHPM 的 ImageKnife 3.2.0 |
 | 导入@kit.ArkTS.JSON使得JSON变为未定义   | 🔴        | 🟢              |           | 🟢        | 不导入时，JSON方法是正常可用的，与预期一致；但若import了JSON模块(`@kit.ArkTS`)，则会导致JSON变为未定义                                                                                        |
 | setTimeout不传递delay时不会执行回调      | 🔴        | 🔴              |           |           | 预期应与delay为0等效                                                                                                                                              |
 | textarea点按调整输入位置失效             | 🔴        | 🟢              |           | 🟢        | 表现为点按其它输入位置后，光标显示为移动到该位置，但实际输入位置仍为原先位置<br/> - 单行、多行文本框均有该缺陷，Search输入组件无该缺陷<br/> - 输入法方向键操作可按预期移动输入光标                                                       |
@@ -46,9 +46,11 @@ Android arm64 构建见 [自建 SDK 与全量内置说明](ArkUI-X-Patch/README.
 ##### 更新记录
 - 2025/6/17 加入SDK19的初步试用结果。“Text组件首字符为emoji时，数字样式怪异”的问题得到解决，但新增了问题“Text仅包含西文内容时，字重变得极细”。由于新增“相对时间格式化功能异常”的问题，不使用该版本SDK进行打包。
 
-##### 1. 子线程中访问vp2px
-在项目依赖``ImageKnife``中发现，该图像库使用TaskPool线程加载图像，其中用了vp2px将组件vp大小换算成像素大小  
-_解决方案:_ 从主线程传递vp与px的比例，具体修改见[commit/5c0a7d4](https://gitee.com/rI6tL9/ImageKnife/commit/5c0a7d4a3db947a8b3a40af0a305eba021fb9875)，故项目内没有直接使用ohpm上的``ImageKnife``，而是单独打包了修改过的库来使用。（``libs/ImageKnife3.2.0.har``）
+##### 1. ImageKnife 与 TaskPool
+
+早期 Android 运行时没有在 TaskPool 注册 `vp2px`，图片降采样需要由主线程传入密度。当前 SDK26 构建会在 `PreloadWorker` 中加载 ArkUI 的子线程绑定，`JsRegisterWorkerViews` 已注册该函数。项目与上游一样锁定 OHPM 的 `@ohos/imageknife` 3.2.0，运行 `ohpm install` 即可，无需本地 HAR。升级前应验证静态图解码，3.2.9 使用的 `convertFromPixelMap` 在当前 Android 运行时不可用。
+
+正文和图片附件的占位块通过 `customGetImage` 读取同一次 GET 的进度。已知总大小时显示顺时针进度环和文件大小，未知时显示静态环和已加载字节数。缓存命中或快速加载时不显示进度环。详见 [ImageDownload](entry/src/main/ets/common/net/ImageDownload.ets) 和 [ImageDownloadIndicator](entry/src/main/ets/common/component/ImageDownloadIndicator.ets)。
 
 ##### 2. request.agent不可下载需要header认证的资源
 对于要求``header``认证的服务端，使用``request.agent``设置``header``并创建下载任务，在hos中可正常下载，但在android arkui-x中却只能触发``task.failed``事件，对于无需认证的服务端则不会出错。    

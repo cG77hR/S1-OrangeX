@@ -1,7 +1,7 @@
 {
   "modelVersion": "5.0.2",
   "dependencies": {
-    "@ohos/imageknife": "file:libs/ImageKnife3.2.0.har"
+    "@ohos/imageknife": "3.2.0"
   },
   "devDependencies": {
     "@ohos/hypium": "1.0.21",

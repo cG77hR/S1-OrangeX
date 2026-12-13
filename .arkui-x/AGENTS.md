@@ -194,7 +194,8 @@ if (PlatformInfo.getPlatform() == PlatformTypeEnum.HARMONYOS) {
 - **`request.agent` 下载需 header 认证时失败（🔴）**：Android 桥接层 `canMakeRequest` 会额外发一次不带 header 的预请求。用 `DownloadFile`（`ArkUIX/Utils/Download.ets`）规避，**不要**直接用 `request.agent`。
 - **`Image` svg `fillColor`（SDK26 🟢）**：当前可正常使用 `.fillColor(...)`。涉及 svg 图标着色时按现有写法保持即可。
 - **`geometryTransition` 落点偏移（已解决）**：早期 ArkUI-X 上图片预览转场落点与组件长宽成比例偏离，曾把 `ThreadPostList` 的图片预览转场临时改为 `TransitionEffect.opacity(0)` 规避。upstream 的「图片查看器过渡动画优化」（两段式退场：退场时 geometryTransition 换用无配对 id 解绑，由查看器自行计算落点做对齐动画）已绕开该问题，临时 workaround 已移除，恢复 upstream 写法即可。
-- **子线程内 `vp2px` 未定义（🔴）**：`ImageKnife` 用了修改过的 har（`libs/ImageKnife3.2.0.har`），从主线程传 vp/px 比例；**不要**替换成 ohpm 上的原版。
+- **图片加载** 使用 OHPM 的 `@ohos/imageknife` 3.2.0。当前 Android SDK26 已注册 TaskPool 的 `vp2px`。升级 SDK 时用 `@Concurrent` 对照主线程的 `vp2px(100)`，并验证未缓存的静态图可解码。升级库时还要检查 `convertFromPixelMap` 的可用性。
+- **占位块回归** 用限速响应分别测试提供和省略 `Content-Length` 的同一张图片。前者应顺时针填充并显示总大小，后者应保持静态环并标明已加载大小。检查缓存命中、离屏返回、重试及重复图片。下载函数运行在 TaskPool，避免从该模块导入依赖 UI 装饰器的组件入口。
 - **`setTimeout` 不传 delay 不执行回调（🔴）**：始终显式传 `delay`（哪怕是 0）。
 - **ArkTS 声明式 Builder 分支里不要擅自提取局部变量**：像 `if (...) { Xxx({ prop: someCall() }) }` 这种 upstream 原写法，迁移时**不要**为了“避免重复调用”改成 `const v = someCall(); if (v !== undefined) { Xxx({ prop: v }) }` 再直接塞进 `@Builder` / `ForEach` / `if` 的 UI 分支里。ArkTS 对声明式语法比普通 TS 更严格，这类局部声明很容易直接语法错误。若确实要消除重复调用，优先提到普通方法里，或先确认该位置允许局部变量声明。
 - **`getComponentSnapshot` / 界面安全区监听（SDK26 🟢）**：这两项是当前可依赖能力。长截图与 Android 安全区桥接都基于它们实现。
