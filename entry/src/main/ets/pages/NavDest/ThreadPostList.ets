@@ -1,3 +1,4 @@
+import { minuteClock } from '../../common/MinuteClock'
 import { DomainRegex, URL } from '../../api/base'
 import request, { RequestError } from '../../api/request'
 import {
@@ -14,7 +15,7 @@ import { PullToRefreshStage } from '../../common/component/PullToRefresh'
 import { TitleBar } from '../../common/component/TitleBar'
 import { LoadingIcon } from '../../common/component/LoadingIcon'
 import { unescapeAll } from '../../common/XmlParser'
-import { RectSize, ImageContainer } from '../../common/component/ImageContainer'
+import { ImageContainer } from '../../common/component/ImageContainer'
 import { Avatar } from '../../common/component/Avatar'
 import { common } from '@kit.AbilityKit'
 import { openUserSpace, UserSpaceParam } from './UserSpace'
@@ -55,6 +56,8 @@ import {
 } from './WriteReply'
 import {
   groupPostNodes,
+  LONG_POST_TEXT_LENGTH,
+  splitPostText,
   parseXML,
   PostContentParser,
   PostRenderItem,
@@ -88,6 +91,7 @@ import { reportPostLocation } from '../../common/dataStore/PostLocationData'
 import { followHandDialogActive } from '../../common/FollowHandDialogHelper'
 
 export interface PostViewModel {
+  parts?: ArrayDataSource<UIRootNode[]>
   node: UIRootNode[]
   uid: string,
   username: string,
@@ -125,7 +129,13 @@ export interface ThreadPostParam {
   jumpToPage?: number
   authorid?: string
   subject?: string // 若传入，则将用作初始值，直到从api获取到真实值
-  replies?: string
+  replies?: string // 含主楼，初始值仅用于导航
+  historyUid?: string
+  resumeIndex?: number
+  resumePart?: number
+  previousReply?: number
+  resumeOffset?: number
+  resumeOuterOffset?: number
   jumpToPid?: string
   jumpToPidWithHighlight?: boolean
   openMotive?: ThreadOpenMotive
@@ -169,7 +179,10 @@ export struct ThreadPostList {
   }
   @State imgViewer: ImageViewerParam = { urls: [], startAt: 0 }
   @State imgViewerShow: boolean = false
-  @Provide('visiblePage') @Watch('currentPageChanged') currentPage: number = 1
+  @Provide('visiblePage') currentPage: number = 1
+  @Provide totalRequest: number = 0
+  @Provide threadShown: boolean = false
+  @Provide @Watch('updateEntryUnread') appTotal: number = 0
   @Provide totalPage: number = 1
   @Provide @Watch('emptyPagesChanged') emptyPages: Set<number> = new Set
   @State jumpToPage: number = -1
@@ -179,6 +192,7 @@ export struct ThreadPostList {
   @Provide allowPullUpRefresh: boolean = false
   @Provide pageScrollOffset: Map<number, number> = new Map
   @Provide searchItemsByPage: Map<number, PostSearchItem[]> = new Map
+  @Provide outerOffset: number = 0
   outerScroller: Scroller = new Scroller()
   @State replyButtonExpand: boolean = false
   @Provide longScreenshotMode: boolean = false
@@ -214,6 +228,15 @@ export struct ThreadPostList {
     if (this.jumpToPost != '' || target.length == 0 || target == '0') {
       return
     }
+    if (this.pageParam.resumeIndex !== undefined) {
+      const offset = this.pageParam.resumeOuterOffset ?? 0
+      if (offset > 0 && this.currentPage == this.pageParam.jumpToPage) {
+        // 非边缘的程序化滚动可能不触发外层滚动结束事件。
+        this.outerOffset = offset
+        this.outerScroller.scrollTo({ xOffset: 0, yOffset: offset })
+      }
+      return
+    }
     this.searchItemsByPage.forEach((items: PostSearchItem[]) => {
       if (items.length > 0 && items[items.length - 1].pid == target) {
         setTimeout(() => {
@@ -221,19 +244,6 @@ export struct ThreadPostList {
         }, 100)  // 等待图片和评分的layout完成
       }
     })
-  }
-
-  // 页码一变化就先按整页记录历史：即使目标页还在加载、用户随即退出，也不会退回上一次的页码
-  recordPageHistory(page: number) {
-    if (page < 1 || this.pageParam.authorid !== undefined || !this.pageParam.subject || !this.pageParam.replies) {
-      return
-    }
-    RecordThreadViewHistory(this.pageParam.tid, this.pageParam.subject, '0', Date.now(),
-      estimatedRepliesForPage(page, this.pageParam.replies), page)
-  }
-
-  currentPageChanged() {
-    this.recordPageHistory(this.currentPage)
   }
 
   onPageParamUpdate() {
@@ -250,12 +260,6 @@ export struct ThreadPostList {
       // 历史页码可能因回帖数变化而超出总页数，落到最后一页而不是退回第一页
       this.jumpToPage = Math.max(1, Math.min(this.totalPage, jumpToPage))
       this.jumpToPageDone = true
-    }
-    if (this.pageParam.subject && this.pageParam.replies && this.pageParam.authorid === undefined) {
-      const recordPage = this.jumpToPageDone && this.jumpToPage > 0 ? this.jumpToPage : this.currentPage
-      RecordThreadViewHistory(this.pageParam.tid, this.pageParam.subject, this.pageParam.jumpToPid || '0', Date.now(),
-        estimatedRepliesForPage(recordPage, this.pageParam.replies), recordPage)
-      FlushThreadViewHistory(this.pageParam.tid)
     }
     this.updateEntryUnread()
   }
@@ -281,7 +285,7 @@ export struct ThreadPostList {
   updateEntryUnread(): void {
     let unread = 0
     if (this.lastReadFloorOnEntry > 0) {
-      const latest = parseInt(this.pageParam.replies ?? '0')
+      const latest = this.appTotal
       unread = latest > this.lastReadFloorOnEntry ? latest - this.lastReadFloorOnEntry : 0
     }
     if (this.entryUnreadFloors != unread) {
@@ -386,7 +390,7 @@ export struct ThreadPostList {
     SinglePostPage({
       pageToLoad: page,
       loadingIcon,
-      scroller
+      scroller: scroller as ListScroller
     })
   }
 
@@ -396,7 +400,10 @@ export struct ThreadPostList {
         OuterScroller({
           scroller: this.outerScroller,
           onEnterAndLeaveTop: atTop => this.allowPullDownRefresh = atTop,
-          onEnterAndLeaveBottom: atBottom => this.allowPullUpRefresh = atBottom
+          onEnterAndLeaveBottom: atBottom => {
+            this.allowPullUpRefresh = atBottom
+            this.outerOffset = Math.max(0, this.outerScroller.currentOffset().yOffset)
+          }
         }) {
           TitleBar({
             titleContent: `${this.pageParam.subject || ""}`,
@@ -494,7 +501,6 @@ export struct ThreadPostList {
               pageIndex: this.currentPage,
               totalPage: this.totalPage,
               doJump: page => {
-                this.recordPageHistory(page)
                 this.jumpToPage = page
               }
             })
@@ -508,6 +514,7 @@ export struct ThreadPostList {
               jumpToPage: this.jumpToPage,
               reloadCtrl: this.reloadCtrl,
               useList: true,
+              trackSettledPage: true,
               maxPage: this.totalPage
             }).backgroundColor(this.appTheme.backgroundTertiary)
           }
@@ -639,23 +646,33 @@ export struct ThreadPostList {
       await PreferenceManager.readonly(conf => {
         this.expandRatingForLongScreenshot = conf.long_screenshot_expand_rating
       })
-      const pageParam = context.pathInfo.param as ThreadPostParam
+      const param = context.pathInfo.param as ThreadPostParam
+      const pageParam: ThreadPostParam = {
+        tid: param.tid, fid: param.fid, typeid: param.typeid, subject: param.subject,
+        jumpToPage: param.jumpToPage, jumpToPid: param.jumpToPid, replies: param.replies,
+        jumpToPidWithHighlight: param.jumpToPidWithHighlight, authorid: param.authorid, openMotive: param.openMotive
+      }
+      pageParam.historyUid = AppStorage.get<string>(PropKey.userId) ?? ''
+      pageParam.pageInstanceId = ++threadPostPageInstanceSeq
       this.lastReadFloorOnEntry = 0
       if (pageParam.authorid === undefined) {
         const history = await QuerySingleViewHistory(pageParam.tid)
         if (history) {
+          pageParam.previousReply = history.reply
           this.lastReadFloorOnEntry = history.reply
           if (pageParam.jumpToPage == undefined && pageParam.jumpToPid == undefined) {
             const historyPage = history.page > 0 ? history.page : 1
             pageParam.jumpToPage = historyPage
             pageParam.jumpToPid = String(history.pid)
-            // 早期记录的回帖数可能未计入主楼，按页码补足，避免总页数少一页导致跳转失败
-            pageParam.replies = estimatedRepliesForPage(historyPage, String(history.reply))
+            pageParam.resumeIndex = history.item_index ?? 0
+            pageParam.resumePart = history.part_index ?? -1
+            pageParam.resumeOffset = history.item_offset ?? 0
+            pageParam.resumeOuterOffset = history.outer_offset ?? 0
+            pageParam.replies = estimatedRepliesForPage(historyPage, pageParam.replies ?? String(history.reply))
           }
         }
       }
       this.pageParam = pageParam
-      pageParam.pageInstanceId = ++threadPostPageInstanceSeq
       this.updateEntryUnread()
       Recommend.onThreadPostShown(this.pageParam.tid)
       if (this.pageParam.jumpToPid && this.pageParam.jumpToPid != '0') {
@@ -677,6 +694,7 @@ export struct ThreadPostList {
         },)
     })
     .onShown(() => {
+      this.threadShown = true
       Recommend.onThreadPostShown(this.pageParam.tid)
       if (this.replyButtonExpand) {
         this.getUIContext().animateTo(SpringCurve, () => {
@@ -686,7 +704,8 @@ export struct ThreadPostList {
     })
     .onWillHide(() => {
       Recommend.onThreadPostHidden(this.pageParam.tid)
-      FlushThreadViewHistory(this.pageParam.tid)
+      this.threadShown = false
+      FlushThreadViewHistory()
     })
     .onBackPressed(() => {
       if (this.longScreenshotMode) {
@@ -703,7 +722,8 @@ export struct ThreadPostList {
     })
     .onWillDisappear(() => {
       Recommend.onThreadPostHidden(this.pageParam.tid)
-      FlushThreadViewHistory(this.pageParam.tid)
+      this.threadShown = false
+      FlushThreadViewHistory()
       this.context.eventHub.off(openImgViewerEventName(this.pageParam))
     })
     .bindContentCover($$this.imgViewerShow, this.ImageViewerBuilder, {
@@ -751,11 +771,16 @@ const PinnedPostFloorIndex = -1
 @Component
 struct SinglePostPage {
   @Consume totalPage: number
-  @Consume('visiblePage') @Watch('visiblePageChanged') visiblePage: number
+  @Consume('visiblePage') @Watch('visibilityChanged') visiblePage: number
+  @Consume @Watch('visibilityChanged') threadShown: boolean
+  @StorageProp(PropKey.appForeground) @Watch('visibilityChanged') foreground: boolean = true
+  @Consume totalRequest: number
+  @Consume @Watch('scheduleSample') outerOffset: number
+  @Consume appTotal: number
   @State threadNotExist: boolean = false
   @Consume @Watch('requestPostData') dataControlCounter: number
   context = getContext(this) as common.UIAbilityContext
-  @Consume pageParam: ThreadPostParam
+  @Consume @Watch('scheduleSample') pageParam: ThreadPostParam
   @StorageProp(SafeArea.bottom) @Watch('bottomRectHeightChanged') bottomRectHeight: number = 0
   @StorageProp(BLOCK_USER_LIST_STATE) blockList: Set<string> = new Set
   pageToLoad: number = 1
@@ -787,7 +812,7 @@ struct SinglePostPage {
   @Consume allowPullDownRefresh: boolean
   @Consume pageScrollOffset: Map<number, number>
   @Consume searchItemsByPage: Map<number, PostSearchItem[]>
-  @Consume longScreenshotMode: boolean
+  @Consume @Watch('scheduleSample') longScreenshotMode: boolean
   @Consume selectedPostsForShot: Map<string, LongScreenshotPost>
   @Consume mainPostForShot?: LongScreenshotPost
   @Consume pollForShot?: LongScreenshotPollForShot
@@ -799,18 +824,17 @@ struct SinglePostPage {
   @State mdRenderShow: Map<string, boolean> = new Map
   mdRendered: Map<string, UIRootNode[]> = new Map
   @Consume(PropKey.pathStack) pathStack: NavPathStack
-  scroller: Scroller = new Scroller()
+  scroller: ListScroller = new ListScroller()
   @Consume refreshStage: PullToRefreshStage
-  @State postFloorNumber: Map<number, string> = new Map // 列表组件索引 | 置顶楼层索引(PinnedPostFloorIndex) -> 显示的楼层号，用于楼层号角标
+  @State postFloorNumber: Map<number, string> = new Map
+  private appPositions: number[] = []
   floorNumberByPid: Map<string, string> = new Map // pid -> 楼层号，用于跨接口按 pid 对齐楼层号
-  @State indexerFloorNum: string[] = [] // 列表组件索引 -> pid，用于indexer显示
+  @State indexerFloorNum: string[] = []
+  @State selectedFloorIndex: number = 0
+  private postHeights: Map<string, number> = new Map()
   pidMap: string[] = [] // 列表组件索引 -> pid，用于记录浏览历史
   indexerFloorCompIndex: number[] = [] // indexer的索引 -> 列表组件索引， 用于快速跳转
   @State indexerFontSize: number = 10
-  @State indexerCompSize: RectSize = {
-    w: 0,
-    h: 0
-  }
   @State nowDate: Date = new Date()
   @State showBottomLoading: number = 0
   @State showCacheWaitHint: boolean = false
@@ -831,7 +855,7 @@ struct SinglePostPage {
   @State ratingPids: Set<string> = new Set
   @State postAttachment: Map<string, Record<string, Attachment>> = new Map
   consumedAttachmentAid: Set<string> = new Set
-  @Consume contentVisible: boolean
+  @Consume @Watch('scheduleSample') contentVisible: boolean
   @State pinnedPost: PostViewModel | undefined = undefined
   pullUpStartOffset: number = 0
   pullUpLoadingTs: number = 0
@@ -928,14 +952,6 @@ struct SinglePostPage {
 
   loadGuard: PageLoadGuard = new PageLoadGuard()
 
-  visiblePageChanged() {
-    if (this.scroller && typeof this.scroller.getItemIndex == 'function' &&
-      typeof this.scroller.currentOffset == 'function') {
-      const index = this.scroller.getItemIndex(0, this.scroller.currentOffset?.().yOffset ?? 0)
-      this.recordViewHistory(index)
-    }
-  }
-
   loadingBegin() {
     this.loadingIcon?.show(this.pageToLoad,
       this.showBottomLoading > 0 ? PageLoadingSpot.bottom : PageLoadingSpot.center)
@@ -1014,31 +1030,20 @@ struct SinglePostPage {
   }
 
   processPostListV4(v: wrapper<PostListV4>) {
-    let rawPostList = v.Variables.postlist
-    if (rawPostList.length == 0) {
-      ShowToast({
-        message: v.Message.messagestr || '未获取到帖文内容'
-      })
-      this.threadNotExist = true
-      this.loadingFinish()
-    } else {
+    const rawPostList = v.Variables.postlist ?? []
+    if (!this.mounted || !v.Variables.thread) {
+      return
+    }
+    if (rawPostList.length > 0) {
       this.postHidden.clear()
       this.postHiddenExpand.clear()
       this.postAttachment.clear()
       this.consumedAttachmentAid.clear()
       this.inlineAttachmentAid.clear()
-      const pageFloorStart = POST_PER_PAGE * (this.pageToLoad - 1)
-      if (pageFloorStart >= 10000) {
-        this.indexerFontSize = 8
-      } else if (pageFloorStart >= 1000) {
-        this.indexerFontSize = 9
-      }
-
-      this.indexerFloorNum = []
-      this.postFloorNumber.clear()
       this.floorNumberByPid.clear()
-
-      rawPostList.forEach((p, i) => {
+      this.pinnedPost = undefined
+      this.postFloorNumber.delete(PinnedPostFloorIndex)
+      rawPostList.forEach(p => {
         if (p.attachments) {
           this.postAttachment.set(p.pid, p.attachments)
         }
@@ -1049,44 +1054,30 @@ struct SinglePostPage {
           })
         }
 
-        this.postFloorNumber.set(i, p.number || '')
         this.floorNumberByPid.set(p.pid, p.number || '')
         const floorNum = parseInt(p.number || '')
-        if (!isNaN(floorNum)) {
-          if (floorNum < pageFloorStart + 10 || floorNum % 2 == 0) {
-            this.indexerFloorCompIndex[this.indexerFloorNum.length] = i
-            this.indexerFloorNum.push(floorNum.toString())
-          }
-          if (this.pageToLoad == 1 && floorNum === 2 && p.number != p.position &&
-            this.pageParam.authorid === undefined) { // 置顶楼层
-            this.postFloorNumber.set(PinnedPostFloorIndex, p.position + '(置顶)')
-            const parsed = parseXML([p])
-            if (parsed.length > 0) {
-              const node = PostContentParser(parsed[0], []).node
-              if (this.pinnedPost !== undefined && JSON.stringify(this.pinnedPost.node) == JSON.stringify(node)) {
-              } else {
-                this.pinnedPost = {
-                  node,
-                  uid: p.authorid,
-                  username: p.author,
-                  pid: p.pid,
-                  timestamp: new Date(parseInt(p.dbdateline) * 1000),
-                  userCredit: 0
-                }
-              }
+        if (this.pageToLoad == 1 && floorNum === 2 && p.number != p.position &&
+          this.pageParam.authorid === undefined) {
+          this.postFloorNumber.set(PinnedPostFloorIndex, p.position + '(置顶)')
+          const parsed = parseXML([p])
+          if (parsed.length > 0) {
+            this.pinnedPost = {
+              node: PostContentParser(parsed[0], []).node,
+              uid: p.authorid,
+              username: p.author,
+              pid: p.pid,
+              timestamp: new Date(parseInt(p.dbdateline) * 1000),
+              userCredit: 0
             }
           }
         }
       })
+      this.rebuildFloorIndex()
       this.refreshInlineAttachmentAid()
     }
     const latestTitle = unescapeAll(v.Variables.thread.subject)
     if (this.pageParam.subject != latestTitle) {
       this.pageParam.subject = latestTitle
-    }
-    const threadFloors = parseInt(v.Variables.thread.replies) + 1
-    if (parseInt(this.pageParam.replies ?? '0') < threadFloors) {
-      this.pageParam.replies = String(threadFloors)
     }
     if (this.pageParam.fid === undefined) {
       this.pageParam.fid = v.Variables.thread.fid
@@ -1117,24 +1108,46 @@ struct SinglePostPage {
     }
   }
 
-  processThreadDataApp(v: wrapperApp<ThreadDataApp>) {
-    if (parseInt(this.pageParam.replies ?? '0') < v.data.totalCount) {
-      this.pageParam.replies = String(v.data.totalCount)
+  processThreadDataApp(v: wrapperApp<ThreadDataApp>, cached: boolean = false): void {
+    if (!this.mounted || (cached && this.liveTotal > 0)) {
+      return
+    }
+    const total = Number(v.data.totalCount)
+    if (!cached && total > 0) {
+      this.liveTotal = total
+      this.liveRequest = this.requestId
+      if (this.visiblePage == this.pageToLoad) {
+        this.applyTotal()
+      }
+    } else if (cached && total > 0) {
+      this.cachedTotal = total
+      if (!this.pageParam.replies) {
+        this.pageParam.replies = String(total)
+      }
     }
     let postArray: PostViewModel[] = []
     const searchItems: PostSearchItem[] = []
     let rawPostList = v.data.list
-    if (rawPostList.length == 0 && this.pageToLoad > 1) {
-      this.loadingFinish()
-      this.emptyPages.add(this.pageToLoad)
+    if (rawPostList.length == 0) {
+      if (!cached) {
+        this.loadingFinish()
+        if (this.pageToLoad > 1) {
+          this.emptyPages.add(this.pageToLoad)
+        } else {
+          ShowToast({ message: v.message || '未获取到帖文内容' })
+        }
+      }
       return
     }
+    this.threadNotExist = false
+    this.pidMap = rawPostList.map(post => String(post.pid))
+    this.appPositions = rawPostList.map(post => Number(post.position) || 0)
+    this.rebuildFloorIndex()
     this.imgUrl = []
     this.postStringify.clear()
     this.mdRendered.clear()
     this.mdRenderShow.clear()
     parseXML(rawPostList).forEach((root, index) => {
-      this.pidMap[index] = rawPostList[index].pid.toString()
       const post = PostContentParser(root, this.imgUrl)
       const vm: PostViewModel = {
         node: post.node,
@@ -1160,6 +1173,16 @@ struct SinglePostPage {
         this.mdRendered.set(vm.pid, mdNode)
         this.mdRenderShow.set(vm.pid, true)
       }
+      // 旧记录的偏移量相对整楼。恢复该条时沿用整楼布局，避免把偏移截断在第一段。
+      const legacyOffset = vm.pid == this.pageParam.jumpToPid && this.pageParam.resumePart == -1 &&
+        (this.pageParam.resumeOffset ?? 0) > 0
+      if (!mdNode && !legacyOffset && plaintextPost.length >= LONG_POST_TEXT_LENGTH &&
+        !(index == 0 && this.pageToLoad == 1)) {
+        const parts = splitPostText(post.node)
+        if (parts.length > 0) {
+          vm.parts = new ArrayDataSource<UIRootNode[]>().reload(parts)
+        }
+      }
       postArray.push(vm)
     })
     this.refreshInlineAttachmentAid()
@@ -1172,25 +1195,6 @@ struct SinglePostPage {
     }
 
     this.updatePostDatetime()
-    for (let i = 0; i < rawPostList.length; i++) {
-      const p = rawPostList[i]
-      if (this.jumpToPost == p.pid.toString()) {
-        if (this.pageParam.jumpToPidWithHighlight) {
-          setTimeout(() => {
-            this.pageParam.jumpToPidWithHighlight = false
-          }, 100)
-        }
-        setTimeout(() => {
-          this.scroller.scrollToIndex(i, false, ScrollAlign.START)
-          setTimeout((): void => {
-            this.scroller.scrollToIndex(i, false, ScrollAlign.START)
-            this.contentVisible = true
-          }, 50)
-          this.jumpToPost = ''
-        }, 10)
-      }
-    }
-
     this.syncTagMap(postArray)
     this.pushMainPostForShot(postArray)
 
@@ -1201,6 +1205,7 @@ struct SinglePostPage {
       this.postDataSource.reload(postArray)
     }
     this.loadingFinish()
+    this.restoreOrSample(!cached || this.requestFailed)
     if (lastUpdatePostCount > 0 && postArray.length > lastUpdatePostCount) {
       this.showCacheWaitHint = false
       this.cacheHintTimer.end()
@@ -1273,25 +1278,32 @@ struct SinglePostPage {
     if (rawPostList.length == 0) {
       return
     }
-    const pageFloorStart = POST_PER_PAGE * (this.pageToLoad - 1)
-    if (pageFloorStart >= 10000) {
-      this.indexerFontSize = 8
-    } else if (pageFloorStart >= 1000) {
-      this.indexerFontSize = 9
-    }
-    this.indexerFloorNum = []
-    rawPostList.forEach((p, i) => {
-      const floor = p.number || ''
-      this.postFloorNumber.set(i, floor)
-      this.floorNumberByPid.set(p.pid, floor)
-      const floorNum = parseInt(floor)
-      if (!isNaN(floorNum)) {
-        if (floorNum < pageFloorStart + 10 || floorNum % 2 == 0) {
-          this.indexerFloorCompIndex[this.indexerFloorNum.length] = i
-          this.indexerFloorNum.push(floorNum.toString())
-        }
+    this.floorNumberByPid.clear()
+    rawPostList.forEach(post => this.floorNumberByPid.set(post.pid, post.number || ''))
+    this.rebuildFloorIndex()
+  }
+
+  // mobile 与 APP 同页的起始 PID 可能不同。索引始终按正文顺序生成。
+  private rebuildFloorIndex(): void {
+    const start = POST_PER_PAGE * (this.pageToLoad - 1)
+    const labels: string[] = []
+    this.indexerFloorCompIndex = []
+    this.indexerFontSize = start >= 10000 ? 8 : start >= 1000 ? 9 : 10
+    const items = this.searchItemsByPage.get(this.pageToLoad)
+    this.pidMap.forEach((pid, index) => {
+      const floor = this.floorNumberByPid.get(pid) || String(this.appPositions[index] || start + index + 1)
+      this.postFloorNumber.set(index, floor)
+      if (items && items[index]?.pid == pid) {
+        items[index].floor = floor
+      }
+      if (index < 9 || Number(floor) % 2 == 0) {
+        labels.push(floor)
+        this.indexerFloorCompIndex.push(index)
       }
     })
+    this.indexerFloorNum = labels
+    this.selectedFloorIndex = Math.min(this.selectedFloorIndex, Math.max(0, labels.length - 1))
+    this.scheduleSample()
   }
 
   requestPostData() {
@@ -1300,6 +1312,9 @@ struct SinglePostPage {
       return
     }
     this.loadingBegin()
+    const requestId = ++threadPostPageInstanceSeq
+    this.requestId = requestId
+    this.requestFailed = false
 
     session.join(
       (): Promise<wrapper<PostListV4>> =>
@@ -1313,7 +1328,7 @@ struct SinglePostPage {
       .then((v): void => this.processPostListV4(v))
       .catch(async (res: RequestError): Promise<void> => {
         if (res.type == 'Response') {
-          if (res.data.statusCode == 404) {
+          if (res.data.statusCode == 404 && this.pidMap.length == 0) {
             this.threadNotExist = true
           }
         }
@@ -1330,35 +1345,154 @@ struct SinglePostPage {
         .ensureJSON()
         .appToken()
         .cache((v): void => {
-          this.processThreadDataApp(v)
-          this.cacheHintTimer.begin()
+          if (requestId == this.requestId && this.mounted && !this.networkDone) {
+            this.processThreadDataApp(v, true)
+            if (!this.requestFailed) {
+              this.cacheHintTimer.begin()
+            }
+          }
         }, this.postDataSource.totalCount() > 0)
         .post({
           tid: this.pageParam.tid,
           pageNo: this.pageToLoad,
           uid: this.pageParam.authorid || ''
         }))
-      .then((v): void => this.processThreadDataApp(v))
-      .catch(() => {
-        this.loadingFinish()
+      .then((v): void => {
+        if (requestId == this.requestId && this.mounted) {
+          this.networkDone = true
+          this.processThreadDataApp(v)
+        }
       })
-      .finally((): void => this.cacheHintTimer.end())
+      .catch(() => {
+        if (requestId == this.requestId && this.mounted) {
+          this.requestFailed = true
+          this.loadingFinish()
+          this.restoreOrSample(true)
+        }
+      })
+      .finally((): void => {
+        if (requestId == this.requestId) {
+          this.cacheHintTimer.end()
+        }
+      })
   }
 
-  postDatetimeUpdateTimer?: number
+  private mounted: boolean = false
+  private requestId: number = 0
+  private liveRequest: number = 0
+  private networkDone: boolean = false
+  private requestFailed: boolean = false
+  private cachedTotal: number = 0
+  private liveTotal: number = 0
+  private reportedTotal: number = 0
+  private visibleStart: number = 0
+  private sampleTimer?: number
+  private restoreTimer?: number
+  private refreshDate = (): void => this.updatePostDatetime()
+
+  private active(): boolean {
+    return this.mounted && this.threadShown && this.foreground && this.visiblePage == this.pageToLoad
+  }
+
+  private applyTotal(): void {
+    if (this.liveTotal > 0 && this.liveRequest > this.totalRequest) {
+      this.totalRequest = this.liveRequest
+      this.appTotal = this.liveTotal
+      this.pageParam.replies = String(this.liveTotal)
+    }
+  }
+
+  visibilityChanged(): void {
+    if (this.active()) {
+      this.applyTotal()
+      minuteClock.subscribe(this.refreshDate)
+      this.updatePostDatetime()
+      this.restoreOrSample(this.networkDone || this.requestFailed)
+    } else {
+      if (this.sampleTimer !== undefined && this.mounted && this.visiblePage == this.pageToLoad) {
+        this.recordViewport(true)
+        FlushThreadViewHistory()
+      }
+      minuteClock.unsubscribe(this.refreshDate)
+      clearTimeout(this.sampleTimer)
+      clearTimeout(this.restoreTimer)
+      this.sampleTimer = undefined
+      this.restoreTimer = undefined
+    }
+  }
+
+  private restoreOrSample(finalData: boolean): void {
+    if (!this.active() || this.pidMap.length == 0) {
+      return
+    }
+    const target = this.jumpToPost
+    if (!target) {
+      this.scheduleSample()
+      return
+    }
+    if (this.pageParam.jumpToPage && this.pageParam.jumpToPage > 0 &&
+      this.pageToLoad != Math.min(this.pageParam.jumpToPage, this.totalPage)) {
+      this.jumpToPost = ''
+      this.contentVisible = true
+      this.scheduleSample()
+      return
+    }
+    const found = this.pidMap.indexOf(target)
+    if (found < 0 && !finalData) {
+      return
+    }
+    const index = found >= 0 ? found : Math.min(this.pageParam.resumeIndex ?? 0, this.pidMap.length - 1)
+    const post = this.postDataSource.getData(index)
+    const parts = post && this.useParts(post) ? post.parts!.totalCount() : 0
+    const requested = found >= 0 ? Math.max(0, this.pageParam.resumePart ?? 0) : 0
+    const part = Math.min(requested, Math.max(0, parts - 1))
+    const offset = found >= 0 && part == requested ? this.pageParam.resumeOffset ?? 0 : 0
+    const align = (): void => {
+      if (parts > 0) {
+        this.scroller.scrollToItemInGroup(index, part, false, ScrollAlign.START)
+      } else {
+        this.scroller.scrollToIndex(index, false, ScrollAlign.START)
+      }
+    }
+    clearTimeout(this.restoreTimer)
+    this.restoreTimer = setTimeout(() => {
+      if (!this.active() || this.jumpToPost != target) {
+        return
+      }
+      align()
+      this.restoreTimer = setTimeout(() => {
+        this.restoreTimer = undefined
+        if (!this.active() || this.jumpToPost != target) {
+          return
+        }
+        const rect = parts > 0 ? this.scroller.getItemRectInGroup(index, part) : this.scroller.getItemRect(index)
+        if (rect.height > 0 && offset > 0) {
+          this.scroller.scrollBy(0, rect.y + Math.min(offset, Math.max(0, rect.height - 1)))
+        } else {
+          align()
+        }
+        this.jumpToPost = ''
+        this.contentVisible = true
+        this.pageParam.jumpToPidWithHighlight = false
+        this.scheduleSample()
+      }, 60)
+    }, 16)
+  }
 
   updatePostDatetime() {
     this.nowDate = new Date()
   }
 
   aboutToAppear(): void {
+    this.mounted = true
     this.bottomSafeHeight = this.bottomSafeTargetHeight()
     this.requestPostData()
-    this.postDatetimeUpdateTimer = setInterval((): void => this.updatePostDatetime(), 60 * 1000)
+    this.visibilityChanged()
   }
 
   aboutToDisappear(): void {
-    clearInterval(this.postDatetimeUpdateTimer)
+    this.mounted = false
+    this.visibilityChanged()
     this.cacheHintTimer.end()
     const offset = this.scroller.currentOffset()
     if (offset) {
@@ -1373,11 +1507,93 @@ struct SinglePostPage {
     }
   }
 
-  recordViewHistory(postIndex: number) {
-    if (this.visiblePage == this.pageToLoad && this.isLoading == false && this.pageParam.authorid === undefined &&
-      this.pageParam.subject && this.pageParam.replies) {
-      RecordThreadViewHistory(this.pageParam.tid, this.pageParam.subject, this.pidMap[postIndex], Date.now(),
-        estimatedRepliesForPage(this.pageToLoad, this.pageParam.replies), this.pageToLoad)
+  scheduleSample(): void {
+    if (this.active() && this.sampleTimer === undefined && !this.jumpToPost &&
+      (this.appState.postAlphabetIndexer || this.pageParam.authorid === undefined)) {
+      this.sampleTimer = setTimeout(() => {
+        this.sampleTimer = undefined
+        this.recordViewport()
+      }, 80)
+    }
+  }
+
+  // 右侧索引会跳过部分楼层，按相邻跳转目标到视口顶部的实际距离选择。
+  private updateFloorSelection(top: number, topY: number, topHeight: number): void {
+    const targets = this.indexerFloorCompIndex
+    if (!this.appState.postAlphabetIndexer || targets.length == 0) {
+      return
+    }
+    const next = targets.findIndex(index => index > top)
+    let selected = next < 0 ? targets.length - 1 : Math.max(0, next - 1)
+    if (next > 0) {
+      let above = -topY
+      let below = topY + topHeight
+      for (let i = top - 1; i >= targets[next - 1]; i--) {
+        above += this.postHeights.get(this.pidMap[i]) ?? topHeight
+      }
+      for (let i = top + 1; i < targets[next]; i++) {
+        below += this.postHeights.get(this.pidMap[i]) ?? topHeight
+      }
+      if (below < above || (above > 0 && this.scroller.isAtEnd())) {
+        selected = next
+      }
+    }
+    if (this.selectedFloorIndex != selected) {
+      this.selectedFloorIndex = selected
+    }
+  }
+
+  private recordViewport(leaving: boolean = false): void {
+    if ((!leaving && !this.active()) || !this.contentVisible || this.jumpToPost || this.pidMap.length == 0) {
+      return
+    }
+    let index = this.visibleStart
+    try {
+      const visible = this.scroller.getVisibleListContentInfo(1, 0.5)
+      const top = visible.index
+      if (top >= 0) {
+        index = top
+      }
+      const post = this.postDataSource.getData(index)
+      if (!post || index < 0 || post.pid != this.pidMap[index]) {
+        return
+      }
+      const grouped = this.useParts(post)
+      const part = grouped ? visible.itemIndexInGroup ?? -1 : 0
+      if (part < 0) {
+        return
+      }
+      const rect = grouped ? this.scroller.getItemRectInGroup(index, part) : this.scroller.getItemRect(index)
+      if (rect.height <= 0 || rect.y + rect.height <= 0 || rect.y > 1) {
+        return
+      }
+      if (!leaving) {
+        // 分组只测量视口附近的段，不能把分组当前高度当作整楼高度。
+        const count = grouped ? post.parts!.totalCount() : 1
+        this.updateFloorSelection(index, rect.y - part * rect.height, count * rect.height)
+      }
+      if (this.longScreenshotMode || this.pageParam.authorid !== undefined || !this.pageParam.subject) {
+        return
+      }
+      const total = this.appTotal || this.pageParam.previousReply || this.cachedTotal
+      RecordThreadViewHistory({
+        thread_id: Number(this.pageParam.tid),
+        title: this.pageParam.subject,
+        page: this.pageToLoad,
+        pid: Number(post.pid),
+        item_index: index,
+        part_index: grouped ? part : -1,
+        item_offset: Math.max(0, -rect.y),
+        outer_offset: this.outerOffset,
+        reply: total,
+        date: Date.now()
+      }, this.pageParam.historyUid ?? '')
+      if (total > 0 && this.reportedTotal != total && this.currentUserUid == this.pageParam.historyUid) {
+        this.reportedTotal = total
+        this.context.eventHub.emit(Event.ThreadViewed, this.pageParam.tid, total)
+      }
+    } catch (err) {
+      console.warn(`Thread viewport unavailable: ${err.code}`)
     }
   }
 
@@ -1462,13 +1678,6 @@ struct SinglePostPage {
   }
 
   getFloorNumber(compIndex: number) {
-    const pid = this.pidMap[compIndex]
-    if (pid) {
-      const floor = this.floorNumberByPid.get(pid)
-      if (floor) {
-        return floor
-      }
-    }
     return this.postFloorNumber.get(compIndex) ?? ''
   }
 
@@ -1643,7 +1852,8 @@ struct SinglePostPage {
   }
 
   @LocalBuilder
-  buildPost(post: PostViewModel, compIndex: number) {
+  buildPost(post: PostViewModel, compIndex: number, part?: UIRootNode[], first: boolean = true,
+    last: boolean = true) {
     Column() {
       if (this.blockList.has(post.uid)) {
         Row({ space: 12 }) {
@@ -1678,125 +1888,127 @@ struct SinglePostPage {
           })
         }.width('100%')
       } else {
-        Row() {
-          Avatar({
-            uid: post.uid,
-            avatarSize: FontSizeEnum[this.appState.fontSize].vp40,
-            transitionIndex: this.generateAvatarTransKey(compIndex)
-          }).onClick(() => {
-            const userSpaceParam: UserSpaceParam = {
+        if (first) {
+          Row() {
+            Avatar({
               uid: post.uid,
-              username: post.username,
-              avatarTransitionIndex: this.generateAvatarTransKey(compIndex)
-            }
-            openUserSpace(userSpaceParam, this.pathStack)
-          }).bindContextMenu(this.avatarLongPressMenu(post), ResponseType.LongPress)
-            .draggable(false)
-            .clickEffect(HeavyClickEffect)
-            .bindPopup(this.userTagPopupUid == post.uid, {
-              builder: (): void => {
-                this.userTagPopupContent()
-              },
-              placement: Placement.Bottom,
-              enableArrow: false,
-              radius: 16,
-              keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
-              onStateChange: (e) => {
-                if (!e.isVisible) {
-                  this.userTagPopupUid = ''
-                }
+              avatarSize: FontSizeEnum[this.appState.fontSize].vp40,
+              transitionIndex: this.generateAvatarTransKey(compIndex)
+            }).onClick(() => {
+              const userSpaceParam: UserSpaceParam = {
+                uid: post.uid,
+                username: post.username,
+                avatarTransitionIndex: this.generateAvatarTransKey(compIndex)
               }
-            })
-          Column() {
-            Row({ space: 12 }) {
-              Text(post.username)
-                .fontWeight(FontWeight.Medium)
-                .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
-                .copyOption(this.appState.textCopyable ? CopyOptions.LocalDevice : CopyOptions.None)
-              if (this.appState.showCredit) {
-                UserCreditText(post.userCredit, this.appTheme, this.appState.fontSize)
-              }
-              if (post.uid == this.threadAuthorUid) {
-                Text('楼')
-                  .fontSize(FontSizeEnum[this.appState.fontSize].vp13)
-                  .opacity(0.7)
-                  .fontColor(this.appTheme.fontEmphasize)
-              }
-              Text('只看他').fontSize(FontSizeEnum[this.appState.fontSize].vp13).opacity(0.7)
-                .onClick(() => {
-                  const param: ThreadPostParam = {
-                    tid: this.pageParam.tid,
-                    fid: this.pageParam.fid,
-                    typeid: this.pageParam.typeid,
-                    subject: this.pageParam.subject,
-                    authorid: post.uid
+              openUserSpace(userSpaceParam, this.pathStack)
+            }).bindContextMenu(this.avatarLongPressMenu(post), ResponseType.LongPress)
+              .draggable(false)
+              .clickEffect(HeavyClickEffect)
+              .bindPopup(this.userTagPopupUid == post.uid, {
+                builder: (): void => {
+                  this.userTagPopupContent()
+                },
+                placement: Placement.Bottom,
+                enableArrow: false,
+                radius: 16,
+                keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
+                onStateChange: (e) => {
+                  if (!e.isVisible) {
+                    this.userTagPopupUid = ''
                   }
-                  openThreadPost(param, this.pathStack)
-                })
-            }.layoutWeight(1)
-            .alignSelf(ItemAlign.Stretch)
-            .alignItems(VerticalAlign.Center)
-
-            Text(formatRelativeTime(this.nowDate, post.timestamp))
-              .layoutWeight(1)
-              .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
-              .alignSelf(ItemAlign.Stretch)
-              .fontColor($r('sys.color.font_tertiary'))
-          }.flexGrow(1)
-          .flexShrink(1)
-          .padding({ left: 12 })
-
-          Column() {
-            if (this.longScreenshotMode) {
-              Checkbox({ name: this.selectedPostKeyForShot(compIndex) })
-                .select(this.isPostSelectedForShot(compIndex))
-                .selectedColor(this.appTheme.fontEmphasize)
-                .width(28)
-                .height(28)
-                .onChange((checked: boolean) => {
-                  this.togglePostSelectForShot(post, compIndex, checked)
-                })
-            } else {
-              this.buildFloorNumber({
-                pid: post.pid,
-                floorNumber: this.getFloorNumber(compIndex),
-                menu: this.buildPostMenu(post, compIndex)
+                }
               })
-            }
-          }.alignItems(HorizontalAlign.Start)
-          .height('100%')
-        }.width('100%')
-        .height(50)
-        .margin({ bottom: 10 })
+            Column() {
+              Row({ space: 12 }) {
+                Text(post.username)
+                  .fontWeight(FontWeight.Medium)
+                  .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
+                  .copyOption(this.appState.textCopyable ? CopyOptions.LocalDevice : CopyOptions.None)
+                if (this.appState.showCredit) {
+                  UserCreditText(post.userCredit, this.appTheme, this.appState.fontSize)
+                }
+                if (post.uid == this.threadAuthorUid) {
+                  Text('楼')
+                    .fontSize(FontSizeEnum[this.appState.fontSize].vp13)
+                    .opacity(0.7)
+                    .fontColor(this.appTheme.fontEmphasize)
+                }
+                Text('只看他').fontSize(FontSizeEnum[this.appState.fontSize].vp13).opacity(0.7)
+                  .onClick(() => {
+                    const param: ThreadPostParam = {
+                      tid: this.pageParam.tid,
+                      fid: this.pageParam.fid,
+                      typeid: this.pageParam.typeid,
+                      subject: this.pageParam.subject,
+                      authorid: post.uid
+                    }
+                    openThreadPost(param, this.pathStack)
+                  })
+              }.layoutWeight(1)
+              .alignSelf(ItemAlign.Stretch)
+              .alignItems(VerticalAlign.Center)
 
-        if ((this.tagMap.get(post.uid) ?? []).length > 0) {
-          Flex({ wrap: FlexWrap.Wrap }) {
-            ForEach(this.tagMap.get(post.uid), (tag: string) => {
-              Text(tag)
-                .fontSize(FontSizeEnum[this.appState.fontSize].vp14)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .padding({
-                  left: 8,
-                  right: 8,
-                  top: 3,
-                  bottom: 3
+              Text(formatRelativeTime(this.nowDate, post.timestamp))
+                .layoutWeight(1)
+                .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
+                .alignSelf(ItemAlign.Stretch)
+                .fontColor($r('sys.color.font_tertiary'))
+            }.flexGrow(1)
+            .flexShrink(1)
+            .padding({ left: 12 })
+
+            Column() {
+              if (this.longScreenshotMode) {
+                Checkbox({ name: this.selectedPostKeyForShot(compIndex) })
+                  .select(this.isPostSelectedForShot(compIndex))
+                  .selectedColor(this.appTheme.fontEmphasize)
+                  .width(28)
+                  .height(28)
+                  .onChange((checked: boolean) => {
+                    this.togglePostSelectForShot(post, compIndex, checked)
+                  })
+              } else {
+                this.buildFloorNumber({
+                  pid: post.pid,
+                  floorNumber: this.getFloorNumber(compIndex),
+                  menu: this.buildPostMenu(post, compIndex)
                 })
-                .borderRadius(11)
-                .backgroundColor(this.appTheme.backgroundTertiary)
-                .margin({ right: 6, bottom: 6 })
-            })
+              }
+            }.alignItems(HorizontalAlign.Start)
+            .height('100%')
           }.width('100%')
-          .margin({ bottom: 6 })
-        }
+          .height(50)
+          .margin({ bottom: 10 })
 
+          if ((this.tagMap.get(post.uid) ?? []).length > 0) {
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(this.tagMap.get(post.uid), (tag: string) => {
+                Text(tag)
+                  .fontSize(FontSizeEnum[this.appState.fontSize].vp14)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .padding({
+                    left: 8,
+                    right: 8,
+                    top: 3,
+                    bottom: 3
+                  })
+                  .borderRadius(11)
+                  .backgroundColor(this.appTheme.backgroundTertiary)
+                  .margin({ right: 6, bottom: 6 })
+              })
+            }.width('100%')
+            .margin({ bottom: 6 })
+          }
+
+        }
         if (!this.postHidden.has(post.pid) ||
           this.appState.hiddenPostDisplay == HiddenPostDisplay.visibleWithoutHiddenReason) {
           if (post.node.length > 0) {
             if (this.mdRenderShow.get(post.pid)) {
               this.buildPostContent(this.mdRendered.get(post.pid) ?? post.node, post.pid)
             } else {
-              this.buildPostContent(post.node, post.pid)
+              this.buildPostContent(part ?? post.node, post.pid)
             }
           } else if (this.postHidden.has(post.pid)) {
             this.buildPostContent(this.postHidden.get(post.pid) || [], post.pid)
@@ -1836,58 +2048,60 @@ struct SinglePostPage {
           }
         }
 
-        if (this.pageToLoad == 1 && compIndex == 0 && this.pollList.length > 0 &&
-          this.pageParam.authorid === undefined) {
-          PollPanel({
-            pollList: this.pollList,
-            pollInfo: this.pollInfo,
-            tid: this.pageParam.tid,
-            compTransitionId: 'Vote' + this.generateUniquePageKey(),
-            onPollRefreshed: (pollInfo: PollInfoVM, pollList: PollOptionVM[]) => {
-              this.pollInfo = pollInfo
-              this.pollList = pollList
-              this.pollForShot = {
-                pollInfo: pollInfo,
-                pollList: pollList
-              }
-            }
-          })
-        }
-
-        if (this.postAttachment.has(post.pid)) {
-          ForEach(Object.values(this.postAttachment.get(post.pid) || {}), (attach: Attachment) => {
-            if (!this.consumedAttachmentAid.has(attach.aid)) {
-              if (attach.isimage !== '0') {
-                if (!this.inlineAttachmentAid.has(attach.aid)) { // 已插入正文的图片附件不再于帖尾重复渲染
-                  Column() {
-                    ImageContainer({
-                      src: attachmentImageUrl(attach),
-                      lazyLoad: true,
-                      onImgClick: () => {
-                        this.openAttachmentImageViewer(post.pid, attachmentImageUrl(attach))
-                      }
-                    })
-                  }.width('100%')
-                  .margin({ top: 8 })
+        if (last) {
+          if (this.pageToLoad == 1 && compIndex == 0 && this.pollList.length > 0 &&
+            this.pageParam.authorid === undefined) {
+            PollPanel({
+              pollList: this.pollList,
+              pollInfo: this.pollInfo,
+              tid: this.pageParam.tid,
+              compTransitionId: 'Vote' + this.generateUniquePageKey(),
+              onPollRefreshed: (pollInfo: PollInfoVM, pollList: PollOptionVM[]) => {
+                this.pollInfo = pollInfo
+                this.pollList = pollList
+                this.pollForShot = {
+                  pollInfo: pollInfo,
+                  pollList: pollList
                 }
-              } else {
-                ThreadPostAttachmentItem({
-                  attach,
-                  appTheme: this.appTheme,
-                  fontSize: this.appState.fontSize
-                })
               }
-            }
-          }, (attach: Attachment) => attach.aid)
-        }
+            })
+          }
 
-        if (this.ratingPids.has(post.pid)) {
-          Divider().margin({ top: 20 })
-          PostRating({
-            pid: post.pid,
-            tid: this.pageParam.tid,
-            compTransitionId: this.generatePostRatingTransitionId(post.pid)
-          })
+          if (this.postAttachment.has(post.pid)) {
+            ForEach(Object.values(this.postAttachment.get(post.pid) || {}), (attach: Attachment) => {
+              if (!this.consumedAttachmentAid.has(attach.aid)) {
+                if (attach.isimage !== '0') {
+                  if (!this.inlineAttachmentAid.has(attach.aid)) { // 已插入正文的图片附件不再于帖尾重复渲染
+                    Column() {
+                      ImageContainer({
+                        src: attachmentImageUrl(attach),
+                        lazyLoad: true,
+                        onImgClick: () => {
+                          this.openAttachmentImageViewer(post.pid, attachmentImageUrl(attach))
+                        }
+                      })
+                    }.width('100%')
+                    .margin({ top: 8 })
+                  }
+                } else {
+                  ThreadPostAttachmentItem({
+                    attach,
+                    appTheme: this.appTheme,
+                    fontSize: this.appState.fontSize
+                  })
+                }
+              }
+            }, (attach: Attachment) => attach.aid)
+          }
+
+          if (this.ratingPids.has(post.pid)) {
+            Divider().margin({ top: 20 })
+            PostRating({
+              pid: post.pid,
+              tid: this.pageParam.tid,
+              compTransitionId: this.generatePostRatingTransitionId(post.pid)
+            })
+          }
         }
       }
     }
@@ -1899,12 +2113,35 @@ struct SinglePostPage {
       this.appTheme.backgroundSecondary)
     .padding({
       left: PostContentHorizontalPadding,
-      top: PostContentVerticalPadding,
-      bottom: PostContentVerticalPadding,
-      right: PostContentHorizontalPadding + (this.appState.postAlphabetIndexer ? 6 : 0)
+      top: first ? PostContentVerticalPadding : 0,
+      bottom: last ? PostContentVerticalPadding : 0,
+      right: PostContentHorizontalPadding + (this.appState.postAlphabetIndexer ? 10 : 0)
     })
     .hitTestBehavior(
       (deviceInfo.sdkApiVersion >= 20 && this.longScreenshotMode) ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+  }
+
+  private useParts(post: PostViewModel): boolean {
+    return post.parts !== undefined && !this.blockList.has(post.uid) && !this.postHidden.has(post.pid)
+  }
+
+  @LocalBuilder
+  buildPostRow(post: PostViewModel, compIndex: number, part?: UIRootNode[], i: number = 0) {
+    Column() {
+      this.buildPost(post, compIndex, part, i == 0, !part || i == post.parts!.totalCount() - 1)
+      if (!part || i == post.parts!.totalCount() - 1) {
+        this.buildPostDivider()
+        if (this.pageToLoad == 1 && compIndex == 0 && this.pinnedPost !== undefined) {
+          this.buildPost(this.pinnedPost, PinnedPostFloorIndex)
+          this.buildPostDivider()
+        }
+      }
+    }.onClick(deviceInfo.sdkApiVersion >= 20 ? (() => {
+      // 长截图模式下 buildPost 阻止子节点命中，点击任一段都选择整楼。
+      if (this.longScreenshotMode) {
+        this.togglePostSelectForShot(post, compIndex, !this.isPostSelectedForShot(compIndex))
+      }
+    }) : undefined)
   }
 
   @LocalBuilder
@@ -1918,20 +2155,24 @@ struct SinglePostPage {
     Stack() {
       List({ scroller: this.scroller }) {
         LazyForEach(this.postDataSource, (post: PostViewModel, compIndex: number) => {
-          ListItem() {
-            Column() {
-              this.buildPost(post, compIndex)
-              this.buildPostDivider()
-              if (this.pageToLoad == 1 && compIndex == 0 && this.pinnedPost !== undefined) {
-                this.buildPost(this.pinnedPost, PinnedPostFloorIndex)
-                this.buildPostDivider()
-              }
-            }.onClick(deviceInfo.sdkApiVersion >= 20 ? (() => {
-              // buildPost内用BLOCK_DESCENDANTS阻塞了自身及子的hit test，配合这里实现点击长截图模式下整个回帖区域可选中。这个api since 20。
-              if (this.longScreenshotMode) {
-                this.togglePostSelectForShot(post, compIndex, !this.isPostSelectedForShot(compIndex))
-              }
-            }) : undefined)
+          if (this.useParts(post)) {
+            ListItemGroup() {
+              LazyForEach(post.parts!, (part: UIRootNode[], i: number) => {
+                ListItem() {
+                  this.buildPostRow(post, compIndex, part, i)
+                }
+              }, (part: UIRootNode[], i: number) => i.toString())
+            }
+            .onSizeChange((_, size) => {
+              this.postHeights.set(post.pid, Number(size.height))
+            })
+          } else {
+            ListItem() {
+              this.buildPostRow(post, compIndex)
+            }
+            .onSizeChange((_, size) => {
+              this.postHeights.set(post.pid, Number(size.height))
+            })
           }
         }, (post: PostViewModel, index: number) => this.postStringify.get(post.pid) + index.toString())
         ListItem() {
@@ -1983,7 +2224,19 @@ struct SinglePostPage {
       })
       .edgeEffect(EdgeEffect.None)
       .onScrollVisibleContentChange((start: VisibleListContentInfo, end: VisibleListContentInfo) => {
-        this.recordViewHistory(start.index)
+        this.visibleStart = start.index
+        this.scheduleSample()
+      })
+      .onDidScroll(() => {
+        this.scheduleSample()
+      })
+      .onScrollStop(() => {
+        if (this.active()) {
+          clearTimeout(this.sampleTimer)
+          this.sampleTimer = undefined
+          this.recordViewport()
+          FlushThreadViewHistory()
+        }
       })
       .onTouch(this.pageToLoad == this.totalPage ? (event => {
         let newLoadingState = 0
@@ -2028,30 +2281,33 @@ struct SinglePostPage {
       if (this.appState.postAlphabetIndexer) {
         AlphabetIndexer({
           arrayValue: this.indexerFloorNum,
-          selected: 0
+          selected: this.selectedFloorIndex
         })
           .padding(6)
-          .selectedBackgroundColor('#00000000')
+          .selectedBackgroundColor($r('sys.color.interactive_hover'))
           .color(this.appTheme.fontSecondary)
           .font({
-            size: this.indexerFontSize
+            size: this.indexerFontSize,
+            weight: FontWeight.Normal
           })
           .selectedFont({
-            size: this.indexerFontSize
+            size: this.indexerFontSize,
+            weight: FontWeight.Normal
           })
-          .selectedColor(this.appTheme.fontSecondary)
+          .selectedColor(this.appTheme.fontPrimary)
           .offset({
             x: '50%'
           })
-          .markAnchor({
-            x: this.indexerCompSize.w
-          })
+          .markAnchor({ x: 13 })
+          .width(38)
           .itemSize(24)
-          .onSizeChange((old, newSize) => {
-            this.indexerCompSize.w = px2vp(parseInt(newSize.width as string))
-          })
           .onSelect(index => {
-            this.scroller.scrollToIndex(this.indexerFloorCompIndex[index])
+            const target = this.indexerFloorCompIndex[index]
+            if (target !== undefined) {
+              this.selectedFloorIndex = index
+              this.scroller.scrollToIndex(target, false, ScrollAlign.START)
+              this.scheduleSample()
+            }
           })
           .onTouch(e => {
             e.stopPropagation()

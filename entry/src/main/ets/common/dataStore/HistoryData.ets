@@ -1,5 +1,4 @@
 import { relationalStore } from '@kit.ArkData'
-import { BusinessError } from '@kit.BasicServicesKit'
 
 const STORE_CONFIG: relationalStore.StoreConfig = {
   name: 'RdbViewHistory.db',
@@ -14,6 +13,10 @@ enum COLUMN {
   thread_id = 'thread_id',
   pid = 'pid',
   page = 'page',
+  item_index = 'item_index',
+  part_index = 'part_index', // -1 表示整楼，否则 item_offset 相对于该段顶部
+  item_offset = 'item_offset',
+  outer_offset = 'outer_offset',
   date = 'date',
   reply = 'reply',
   title = 'title'
@@ -32,6 +35,10 @@ function createTableSQL(uid = CURR_USER) {
       ${COLUMN.title} TEXT,
       ${COLUMN.pid} INTEGER,
       ${COLUMN.page} INTEGER,
+      ${COLUMN.item_index} INTEGER DEFAULT 0,
+      ${COLUMN.part_index} INTEGER DEFAULT -1,
+      ${COLUMN.item_offset} REAL DEFAULT 0,
+      ${COLUMN.outer_offset} REAL DEFAULT 0,
       ${COLUMN.date} INTEGER,
       ${COLUMN.reply} INTEGER
   )`, `
@@ -65,6 +72,16 @@ async function ensureHistoryTable(uid = CURR_USER) {
     for (const sql of createTableSQL(uid)) {
       await dbEngine?.executeSql(sql)
     }
+    const table = tableNameForUser(uid)
+    const columns = await dbEngine!.querySql(`SELECT * FROM ${table} LIMIT 0`)
+    const names = columns.columnNames
+    columns.close()
+    for (const column of [COLUMN.item_index, COLUMN.part_index, COLUMN.item_offset, COLUMN.outer_offset]) {
+      if (!names.includes(column)) {
+        const type = column == COLUMN.item_index || column == COLUMN.part_index ? 'INTEGER' : 'REAL'
+        await dbEngine!.executeSql(`ALTER TABLE ${table} ADD COLUMN ${column} ${type} DEFAULT ${column == COLUMN.part_index ? -1 : 0}`)
+      }
+    }
   } catch (err) {
     console.error(`Failed to create table. Code:${err.code}, message:${err.message}`);
   }
@@ -72,8 +89,9 @@ async function ensureHistoryTable(uid = CURR_USER) {
 
 export async function HistoryDbSetUser(uid: string = '') {
   await dbInitPromise
-  CURR_USER = uid
+  await FlushThreadViewHistory()
   await ensureHistoryTable(uid)
+  CURR_USER = uid
 }
 
 export interface ViewHistoryItem {
@@ -82,6 +100,10 @@ export interface ViewHistoryItem {
   [COLUMN.pid]: number,
   [COLUMN.date]: number,
   [COLUMN.reply]: number,
+  [COLUMN.item_index]?: number,
+  [COLUMN.part_index]?: number,
+  [COLUMN.item_offset]?: number,
+  [COLUMN.outer_offset]?: number,
   [COLUMN.page]: number
 }
 
@@ -96,20 +118,13 @@ async function insertViewHistory(history: ViewHistoryItem, uid = CURR_USER) {
     [COLUMN.pid]: history.pid,
     [COLUMN.date]: history.date,
     [COLUMN.reply]: history.reply,
+    [COLUMN.item_index]: history.item_index ?? 0,
+    [COLUMN.part_index]: history.part_index ?? -1,
+    [COLUMN.item_offset]: history.item_offset ?? 0,
+    [COLUMN.outer_offset]: history.outer_offset ?? 0,
     [COLUMN.page]: history.page
   }
-  await new Promise<void>((resolve) => {
-    dbEngine!.insert(tableNameForUser(uid), row,
-      relationalStore.ConflictResolution.ON_CONFLICT_REPLACE, (err: BusinessError, rowId: number) => {
-      if (err) {
-        console.error(`Failed to insert data. Code:${err.code}, message:${err.message}`);
-        resolve()
-        return
-      }
-      console.info(`Succeeded in inserting data. rowId:${rowId}`);
-      resolve()
-    })
-  })
+  await dbEngine.insert(tableNameForUser(uid), row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE)
 }
 
 function resultSetToViewHistory(resultSet: relationalStore.ResultSet) {
@@ -125,31 +140,35 @@ function resultSetToViewHistory(resultSet: relationalStore.ResultSet) {
     pid: pid,
     date: date,
     reply: reply,
+    item_index: resultSet.getLong(resultSet.getColumnIndex(COLUMN.item_index)),
+    part_index: resultSet.getLong(resultSet.getColumnIndex(COLUMN.part_index)),
+    item_offset: resultSet.getDouble(resultSet.getColumnIndex(COLUMN.item_offset)),
+    outer_offset: resultSet.getDouble(resultSet.getColumnIndex(COLUMN.outer_offset)),
     page: page
   }
   return history
 }
 
 export async function QuerySingleViewHistory(thread_id: string) {
+  const uid = CURR_USER
   await dbInitPromise
-  const predicates = new relationalStore.RdbPredicates(tableNameForUser())
+  const pending = pendingWrites.get(historyKey(uid, Number(thread_id)))
+  if (pending) {
+    return pending.item
+  }
+  const predicates = new relationalStore.RdbPredicates(tableNameForUser(uid))
   predicates.equalTo(COLUMN.thread_id, thread_id)
   const resultSet = await dbEngine!.query(predicates)
   try {
-    while (resultSet.goToNextRow()) {
-      const history = resultSetToViewHistory(resultSet)
-      resultSet.close()
-      return history
-    }
-  } catch (err) {
+    return resultSet.goToNextRow() ? resultSetToViewHistory(resultSet) : undefined
+  } finally {
     resultSet.close()
-    console.log(err)
   }
-  return undefined
 }
 
 export async function QueryViewHistory(offset = 0, limit = 100, keyword = '') {
   await dbInitPromise
+  await FlushThreadViewHistory()
   try {
     await dbEngine!.executeSql(`
     DELETE FROM ${tableNameForUser()} WHERE ${COLUMN.thread_id} NOT IN (
@@ -162,8 +181,7 @@ export async function QueryViewHistory(offset = 0, limit = 100, keyword = '') {
       .offsetAs(offset)
       .limitAs(limit)
     const resultSet =
-      await dbEngine!.query(predicates,
-        [COLUMN.thread_id, COLUMN.title, COLUMN.pid, COLUMN.date, COLUMN.reply, COLUMN.page])
+      await dbEngine!.query(predicates)
     const history: ViewHistoryItem[] = []
     while (resultSet.goToNextRow()) {
       history.push(resultSetToViewHistory(resultSet))
@@ -178,13 +196,13 @@ export async function QueryViewHistory(offset = 0, limit = 100, keyword = '') {
 
 export async function ExportViewHistory(uid: string): Promise<ViewHistoryItem[]> {
   await ensureHistoryTable(uid)
+  await FlushThreadViewHistory()
   try {
     const predicates = new relationalStore.RdbPredicates(tableNameForUser(uid))
       .orderByDesc(COLUMN.date)
       .limitAs(MAX_HISTORY_ITEM)
     const resultSet =
-      await dbEngine!.query(predicates,
-        [COLUMN.thread_id, COLUMN.title, COLUMN.pid, COLUMN.date, COLUMN.reply, COLUMN.page])
+      await dbEngine!.query(predicates)
     const history: ViewHistoryItem[] = []
     while (resultSet.goToNextRow()) {
       history.push(resultSetToViewHistory(resultSet))
@@ -210,21 +228,34 @@ export type ThreadReplyHistoryItem = Record<string, number>
 
 export async function QueryThreadReplyCount(thread_id: number[]) {
   await dbInitPromise
-  let predicates = new relationalStore.RdbPredicates(tableNameForUser())
+  const uid = CURR_USER
+  const predicates = new relationalStore.RdbPredicates(tableNameForUser(uid))
   predicates.in(COLUMN.thread_id, thread_id)
   const resultSet = await dbEngine!.query(predicates, [COLUMN.thread_id, COLUMN.reply])
-  const replyItems: ThreadReplyHistoryItem[] = []
+  const replyItems: ThreadReplyHistoryItem = {}
   while (resultSet.goToNextRow()) {
     const thread_id = resultSet.getString(resultSet.getColumnIndex(COLUMN.thread_id))
     const reply = resultSet.getLong(resultSet.getColumnIndex(COLUMN.reply))
     replyItems[thread_id] = reply
   }
   resultSet.close()
+  thread_id.forEach(tid => {
+    const pending = pendingWrites.get(historyKey(uid, tid))
+    if (pending) {
+      replyItems[String(tid)] = pending.item.reply
+    }
+  })
   return replyItems
 }
 
 export async function clearThreadViewHistory(uid: string) {
+  pendingWrites.forEach((pending, key) => {
+    if (pending.uid == uid) {
+      pendingWrites.delete(key)
+    }
+  })
   await dbInitPromise
+  await writeChain
   try {
     await dbEngine!.delete(new relationalStore.RdbPredicates(tableNameForUser(uid)).isNotNull(COLUMN.date))
   } catch (err) {
@@ -232,36 +263,53 @@ export async function clearThreadViewHistory(uid: string) {
   }
 }
 
-const historyToRecord: Map<number, ViewHistoryItem> = new Map()
-
-export function RecordThreadViewHistory(thread_id: string, title: string, post_id: string, date: number,
-  reply_count: string, page: number) {
-  const tid = parseInt(thread_id)
-  const pid = parseInt(post_id)
-  const rp_count = parseInt(reply_count)
-  if (isNaN(tid) || isNaN(pid) || isNaN(rp_count)) {
-    return
-  }
-  const data: ViewHistoryItem = {
-    thread_id: tid,
-    title: title,
-    pid: pid,
-    date: date,
-    reply: rp_count,
-    page: page
-  }
-  historyToRecord.set(tid, data)
-  return data
+interface PendingWrite {
+  uid: string
+  item: ViewHistoryItem
 }
 
-export function FlushThreadViewHistory(thread_id: string) {
-  const tid = parseInt(thread_id)
-  if (isNaN(tid)) {
+const pendingWrites: Map<string, PendingWrite> = new Map()
+let writeChain: Promise<void> = Promise.resolve()
+let flushTimer: number | undefined = undefined
+
+function historyKey(uid: string, tid: number): string {
+  return `${uid}:${tid}`
+}
+
+export function RecordThreadViewHistory(item: ViewHistoryItem, uid: string): void {
+  if (uid != CURR_USER || !(item.thread_id > 0 && item.pid > 0 && item.page > 0 && item.reply > 0)) {
     return
   }
-  const data = historyToRecord.get(tid)
-  if (data) {
-    insertViewHistory(data)
-    historyToRecord.delete(tid)
+  pendingWrites.set(historyKey(uid, item.thread_id), { uid, item })
+  if (flushTimer === undefined) {
+    flushTimer = setTimeout((): void => {
+      FlushThreadViewHistory()
+    }, 1000)
   }
+}
+
+export function FlushThreadViewHistory(): Promise<void> {
+  clearTimeout(flushTimer)
+  flushTimer = undefined
+  if (pendingWrites.size == 0) {
+    return writeChain
+  }
+  writeChain = writeChain.then(async (): Promise<void> => {
+    const keys = Array.from(pendingWrites.keys())
+    for (const key of keys) {
+      const pending = pendingWrites.get(key)
+      if (!pending) {
+        continue
+      }
+      try {
+        await insertViewHistory(pending.item, pending.uid)
+        if (pendingWrites.get(key) === pending) {
+          pendingWrites.delete(key)
+        }
+      } catch (err) {
+        console.error(`History write failed: ${err.code} ${err.message}`)
+      }
+    }
+  })
+  return writeChain
 }

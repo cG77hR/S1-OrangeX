@@ -1,7 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { AniSpeed, HeavyClickEffect, SpringCurve } from '../Animation'
 import { ImageContainer, RectSize } from './ImageContainer'
-import { LoadingIcon } from './LoadingIcon'
 import { PageIndexDataSource } from './SwipePageViewer'
 import { AppThemeColor } from '../theme/basic/basic'
 import { themeColorDark } from '../theme/basic/dark'
@@ -14,7 +13,7 @@ import { extractFileExtension, extractFileName } from '../TextUtil'
 import { fileIo } from '@kit.CoreFileKit'
 import { CopyHyperLink, ShareImage } from '../../ArkUIX/Utils/ShareKit'
 import { openInBrowser } from '../../ArkUIX/Utils/WantUitl'
-import { SafeArea } from '../Constants'
+import { PropKey, SafeArea } from '../Constants'
 import { Event } from '../Events'
 import { DisplaySync } from '../../ArkUIX/DisplaySync/DisplaySync'
 import { ShowToast } from '../../ArkUIX/Utils/ShowToast'
@@ -354,6 +353,7 @@ export struct ImageViewer {
   @State imgCount: number = 0
   @Link @Watch('showUpChanged') showUp: boolean
   @State imgMatrix: matrix4.Matrix4Transit[] = []
+  @StorageProp(PropKey.autoLoadImages) autoLoadImages: boolean = false
   @StorageProp(SafeArea.top) topRectHeight: number = 0
   imgTransform: matrixHelper[] = []
   dismissDragging: boolean = false
@@ -583,14 +583,11 @@ export struct ImageViewer {
       Swiper() {
         LazyForEach(this.dataSource, (pageIndex: number, compIndex: number) => {
           Stack() {
-            if (!this.imgLoaded[compIndex] && !this.imgLoadFailed[compIndex]) {
-              LoadingIcon({ iconSize: 64 })
-            }
             ImageContainer({
               src: this.param.urls[compIndex],
               usedByImageViewer: true,
               fullResolution: this.imgFullRes[compIndex],
-              lazyLoad: false,
+              lazyLoad: !this.autoLoadImages && compIndex != this.param.startAt,
               constrainSize: this.imgContainerSizeState,
               imgWidth: '100%',
               imgHeight: '100%',
@@ -675,7 +672,7 @@ export struct ImageViewer {
             this.panning = false
           }))
           .onGestureJudgeBegin((gestureInfo: GestureInfo, event: BaseGestureEvent) => {
-            if (this.exiting || this.imgLoadFailed[this.swiperIndex]) {
+            if (this.exiting || !this.imgLoaded[this.swiperIndex] || this.imgLoadFailed[this.swiperIndex]) {
               return GestureJudgeResult.REJECT
             }
             if (gestureInfo.type == GestureControl.GestureType.PAN_GESTURE) {
@@ -694,7 +691,7 @@ export struct ImageViewer {
       .opacity(this.imgOpacity)
       .width('100%')
       .height('100%')
-      .cachedCount(ImageViewerCacheCount)
+      .cachedCount(this.autoLoadImages ? ImageViewerCacheCount : 0)
       .index($$this.swiperIndex)
       .onAnimationStart((index: number, targetIndex: number) => {
         this.imgFullRes[index] = false

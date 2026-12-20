@@ -542,6 +542,7 @@ export function PostContentParser(root: XMLParsed, imgUrl: string[]): PostConten
 }
 
 export interface UIRootNode {
+  quoteContinues?: boolean, // 仅渲染分段使用，非末段不留引用底部间距
   type: RootLevelNode,
   block: GeneralNode[],
   textAlign: TextAlign
@@ -747,6 +748,141 @@ export class PostRenderItem {
   images?: GridImage[] = undefined
 }
 
+// 120 Hz 真机上，约 300 字的中英混排可在一次列表预加载内完成。
+// 分段号会写入阅读历史；屏幕宽度、字体和行距变化不应改变边界。
+export const LONG_POST_TEXT_LENGTH = 1600
+const PART_TARGET = 288
+const PART_MIN = 128
+const RICH_BLOCK_MIN = 32
+const RICH_PART_LENGTH = 200
+const RICH_PART_SPANS = 10
+
+// 密集的富文本常由大量短 Span 组成。按整行累计字数和节点数，
+// 链接、行内图片都保持完整，只用已有换行替换两个 Text 之间的边界。
+function splitRichText(root: UIRootNode): UIRootNode[][] {
+  const parts: UIRootNode[][] = []
+  let block: GeneralNode[] = []
+  let length = 0
+  for (let i = 0; i < root.block.length; i++) {
+    const node = root.block[i]
+    // 链接后的 Br 不会被 foldPass 合并。连续 Br 只在最后一个处分段，
+    // 避免 TextContentBuilder 跳过新段开头的 Br，导致空行丢失。
+    if (node.name == UINodeName.Br && (length >= RICH_PART_LENGTH || block.length >= RICH_PART_SPANS) &&
+      i + 1 < root.block.length && root.block[i + 1].name != UINodeName.Br) {
+      parts.push([{ type: root.type, block, textAlign: root.textAlign }])
+      block = []
+      length = 0
+      continue
+    }
+    if (node.name != UINodeName.Text || node.styleControl.href || !node.content) {
+      block.push(node)
+      length += node.content.length
+      continue
+    }
+    const text = node.content
+    let start = 0
+    while (start < text.length) {
+      const from = block.length >= RICH_PART_SPANS ? 0 : Math.max(0, RICH_PART_LENGTH - length)
+      const end = text.indexOf('\n', start + from)
+      if (end < 0 || (end == text.length - 1 &&
+        (i == root.block.length - 1 || root.block[i + 1].name == UINodeName.Br))) {
+        break
+      }
+      if (end > start) {
+        block.push(new GeneralNode(node.name, text.slice(start, end), node.attribute).style(node.styleControl))
+      }
+      parts.push([{ type: root.type, block, textAlign: root.textAlign }])
+      block = []
+      length = 0
+      start = end + 1
+    }
+    if (start < text.length) {
+      block.push(start == 0 ? node :
+        new GeneralNode(node.name, text.slice(start), node.attribute).style(node.styleControl))
+      length += text.length - start
+    }
+  }
+  if (parts.length > 0) {
+    parts.push([{ type: root.type, block, textAlign: root.textAlign }])
+  }
+  return parts
+}
+
+function splitQuote(root: UIRootNode): UIRootNode[][] {
+  if (root.block.length != 1) {
+    return []
+  }
+  const quote = root.block[0]
+  if (!quote.nestedRootNode) {
+    return []
+  }
+  const parts = splitPostText(quote.nestedRootNode)
+  return parts.map((part: UIRootNode[], i: number): UIRootNode[] => {
+    const copy = new GeneralNode(quote.name, quote.content, quote.attribute).style(quote.styleControl)
+    copy.nestedRootNode = part
+    return [{ type: root.type, block: [copy], textAlign: root.textAlign, quoteContinues: i < parts.length - 1 }]
+  })
+}
+
+// 只在长正文已有的硬换行处分段，保留原始节点供搜索、自由复制、长截图使用。
+export function splitPostText(nodes: UIRootNode[]): UIRootNode[][] {
+  const parts: UIRootNode[][] = []
+  let part: UIRootNode[] = []
+  for (const root of nodes) {
+    let sections: UIRootNode[][] | undefined = undefined
+    if (root.type == UINodeName.Quote) {
+      sections = splitQuote(root)
+    } else if (root.type == UINodeName.Text && root.block.length >= RICH_BLOCK_MIN) {
+      sections = splitRichText(root)
+    }
+    if (sections && sections.length > 0) {
+      if (part.length > 0) {
+        parts.push(part)
+        part = []
+      }
+      for (const section of sections) {
+        parts.push(section)
+      }
+      continue
+    }
+    if (root.type != UINodeName.Text) {
+      part.push(root)
+      continue
+    }
+    let block: GeneralNode[] = []
+    for (const node of root.block) {
+      const text = node.content
+      if (node.name != UINodeName.Text || node.styleControl.href || text.length < LONG_POST_TEXT_LENGTH) {
+        block.push(node)
+        continue
+      }
+      let start = 0
+      while (text.length - start > PART_TARGET + PART_MIN) {
+        let end = text.lastIndexOf('\n', start + PART_TARGET)
+        if (end < start + PART_MIN) {
+          // 超长单行不能硬切；继续寻找下一处换行，后面的段落仍可按需加载。
+          end = text.indexOf('\n', start + PART_TARGET)
+          if (end < 0 || text.length - end <= PART_MIN) {
+            break
+          }
+        }
+        block.push(new GeneralNode(node.name, text.slice(start, end), node.attribute).style(node.styleControl))
+        part.push({ type: root.type, block, textAlign: root.textAlign })
+        parts.push(part)
+        part = []
+        block = []
+        start = end + 1
+      }
+      block.push(new GeneralNode(node.name, text.slice(start), node.attribute).style(node.styleControl))
+    }
+    part.push({ type: root.type, block, textAlign: root.textAlign })
+  }
+  if (parts.length > 0 && part.length > 0) {
+    parts.push(part)
+  }
+  return parts
+}
+
 function isImageOnlyBlock(node: UIRootNode): boolean {
   if (node.type != UINodeName.Div || node.block.length == 0) {
     return false
@@ -855,8 +991,8 @@ export function ThreadPostUINodeRender(param: ThreadPostUINodeRenderParam) {
     .width('100%')
     .borderColor(param.appTheme.themeColorDarken)
     .borderWidth({ left: 4 })
-    .margin({ bottom: 4 })
-    .padding({ left: 8, bottom: 4 })
+    .margin({ bottom: param.uiRoot.quoteContinues ? 0 : 4 })
+    .padding({ left: 8, bottom: param.uiRoot.quoteContinues ? 0 : 4 })
   } else if (param.uiRoot.type == UINodeName.Div) {
     Column({ space: 8 }) {
       ForEach(param.uiRoot.block, (node: GeneralNode) => {
@@ -1226,10 +1362,25 @@ function TextContentBuilder(node: GeneralNode, index: number, onLinkClick: (href
   adjustColorForDarkMode: boolean = false, contentTextColor: ResourceColor = $r('sys.color.font_primary'),
   ignorePostColor: boolean = false) {
   if (node.name == UINodeName.Text) {
+    // 无底色时不设置透明背景。重建 Span 会产生新的背景分组 ID，使相同内容无法复用排版缓存。
     // 背景色只能直连：走 attributeModifier 时重渲染会进 ArkTextBackGroundStyle.isEqual，读 radius.topLeft 崩溃
-    if (node.styleControl.href) {
+    if (node.styleControl.backgroundColor !== undefined) {
+      if (node.styleControl.href) {
+        Span(node.content)
+          .textBackgroundStyle({ color: node.styleControl.backgroundColor })
+          .attributeModifier(new applyTextStyle(node.styleControl, fontSize, fontSizeOverride, fontEmphasizeColor,
+            adjustColorForDarkMode, contentTextColor, ignorePostColor))
+          .onClick(() => {
+            onLinkClick(node.styleControl.href!)
+          })
+      } else {
+        Span(node.content)
+          .textBackgroundStyle({ color: node.styleControl.backgroundColor })
+          .attributeModifier(new applyTextStyle(node.styleControl, fontSize, fontSizeOverride, fontEmphasizeColor,
+            adjustColorForDarkMode, contentTextColor, ignorePostColor))
+      }
+    } else if (node.styleControl.href) {
       Span(node.content)
-        .textBackgroundStyle({ color: node.styleControl.backgroundColor ?? Color.Transparent })
         .attributeModifier(new applyTextStyle(node.styleControl, fontSize, fontSizeOverride, fontEmphasizeColor,
           adjustColorForDarkMode, contentTextColor, ignorePostColor))
         .onClick(() => {
@@ -1237,7 +1388,6 @@ function TextContentBuilder(node: GeneralNode, index: number, onLinkClick: (href
         })
     } else {
       Span(node.content)
-        .textBackgroundStyle({ color: node.styleControl.backgroundColor ?? Color.Transparent })
         .attributeModifier(new applyTextStyle(node.styleControl, fontSize, fontSizeOverride, fontEmphasizeColor,
           adjustColorForDarkMode, contentTextColor, ignorePostColor))
     }

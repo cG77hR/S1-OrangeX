@@ -202,7 +202,7 @@ export struct FreeCopy {
 
   build() {
     NavDestination() {
-      OuterScroller() {
+      OuterScroller({ scrollBar: BarState.On }) {
         Column() {
           TitleBar({
             titleContent: '自由复制',

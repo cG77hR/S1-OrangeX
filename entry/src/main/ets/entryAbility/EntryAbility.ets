@@ -1,8 +1,9 @@
+import { minuteClock } from '../common/MinuteClock'
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { isLandscapeOrientation } from '../common/SplitModeHelper';
-import { HistoryDbInit } from '../common/dataStore/HistoryData';
+import { HistoryDbInit, FlushThreadViewHistory } from '../common/dataStore/HistoryData';
 import { saveAvatarCacheState } from '../common/component/Avatar'
 import { imageBackgroundGuard } from '../common/component/ImageContainer';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -120,17 +121,24 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void | Promise<void> {
+    minuteClock.setActive(false)
     PlatformBridge.release()
+    return FlushThreadViewHistory()
   }
 
   onBackground(): void {
     // 需早于可见区域归零事件：登记此刻还处于激活态的图片容器，使其不因切后台而销毁
     imageBackgroundGuard.onAppBackground()
+    minuteClock.setActive(false)
+    AppStorage.setOrCreate(PropKey.appForeground, false)
+    FlushThreadViewHistory()
     saveAvatarCacheState()
     flushAllPersistMaps()
   }
 
   onForeground(): void {
+    AppStorage.setOrCreate(PropKey.appForeground, true)
+    minuteClock.setActive(true)
     dailySign()
   }
 
