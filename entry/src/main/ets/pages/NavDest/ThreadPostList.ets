@@ -56,6 +56,7 @@ import {
 } from './WriteReply'
 import {
   groupPostNodes,
+  singlePlainText,
   LONG_POST_TEXT_LENGTH,
   splitPostText,
   parseXML,
@@ -831,7 +832,6 @@ struct SinglePostPage {
   floorNumberByPid: Map<string, string> = new Map // pid -> 楼层号，用于跨接口按 pid 对齐楼层号
   @State indexerFloorNum: string[] = []
   @State selectedFloorIndex: number = 0
-  private postHeights: Map<string, number> = new Map()
   pidMap: string[] = [] // 列表组件索引 -> pid，用于记录浏览历史
   indexerFloorCompIndex: number[] = [] // indexer的索引 -> 列表组件索引， 用于快速跳转
   @State indexerFontSize: number = 10
@@ -1173,10 +1173,7 @@ struct SinglePostPage {
         this.mdRendered.set(vm.pid, mdNode)
         this.mdRenderShow.set(vm.pid, true)
       }
-      // 旧记录的偏移量相对整楼。恢复该条时沿用整楼布局，避免把偏移截断在第一段。
-      const legacyOffset = vm.pid == this.pageParam.jumpToPid && this.pageParam.resumePart == -1 &&
-        (this.pageParam.resumeOffset ?? 0) > 0
-      if (!mdNode && !legacyOffset && plaintextPost.length >= LONG_POST_TEXT_LENGTH &&
+      if (!mdNode && plaintextPost.length >= LONG_POST_TEXT_LENGTH &&
         !(index == 0 && this.pageToLoad == 1)) {
         const parts = splitPostText(post.node)
         if (parts.length > 0) {
@@ -1302,7 +1299,7 @@ struct SinglePostPage {
       }
     })
     this.indexerFloorNum = labels
-    this.selectedFloorIndex = Math.min(this.selectedFloorIndex, Math.max(0, labels.length - 1))
+    this.updateFloorSelection()
     this.scheduleSample()
   }
 
@@ -1508,8 +1505,7 @@ struct SinglePostPage {
   }
 
   scheduleSample(): void {
-    if (this.active() && this.sampleTimer === undefined && !this.jumpToPost &&
-      (this.appState.postAlphabetIndexer || this.pageParam.authorid === undefined)) {
+    if (this.active() && this.sampleTimer === undefined && !this.jumpToPost && this.pageParam.authorid === undefined) {
       this.sampleTimer = setTimeout(() => {
         this.sampleTimer = undefined
         this.recordViewport()
@@ -1517,27 +1513,13 @@ struct SinglePostPage {
     }
   }
 
-  // 右侧索引会跳过部分楼层，按相邻跳转目标到视口顶部的实际距离选择。
-  private updateFloorSelection(top: number, topY: number, topHeight: number): void {
+  private updateFloorSelection(): void {
     const targets = this.indexerFloorCompIndex
-    if (!this.appState.postAlphabetIndexer || targets.length == 0) {
+    if (!this.appState.postAlphabetIndexer || targets.length == 0 || this.visibleStart < 0) {
       return
     }
-    const next = targets.findIndex(index => index > top)
-    let selected = next < 0 ? targets.length - 1 : Math.max(0, next - 1)
-    if (next > 0) {
-      let above = -topY
-      let below = topY + topHeight
-      for (let i = top - 1; i >= targets[next - 1]; i--) {
-        above += this.postHeights.get(this.pidMap[i]) ?? topHeight
-      }
-      for (let i = top + 1; i < targets[next]; i++) {
-        below += this.postHeights.get(this.pidMap[i]) ?? topHeight
-      }
-      if (below < above || (above > 0 && this.scroller.isAtEnd())) {
-        selected = next
-      }
-    }
+    const next = targets.findIndex(index => index > this.visibleStart)
+    const selected = next < 0 ? targets.length - 1 : next - 1
     if (this.selectedFloorIndex != selected) {
       this.selectedFloorIndex = selected
     }
@@ -1566,11 +1548,6 @@ struct SinglePostPage {
       const rect = grouped ? this.scroller.getItemRectInGroup(index, part) : this.scroller.getItemRect(index)
       if (rect.height <= 0 || rect.y + rect.height <= 0 || rect.y > 1) {
         return
-      }
-      if (!leaving) {
-        // 分组只测量视口附近的段，不能把分组当前高度当作整楼高度。
-        const count = grouped ? post.parts!.totalCount() : 1
-        this.updateFloorSelection(index, rect.y - part * rect.height, count * rect.height)
       }
       if (this.longScreenshotMode || this.pageParam.authorid !== undefined || !this.pageParam.subject) {
         return
@@ -1820,35 +1797,46 @@ struct SinglePostPage {
 
   @LocalBuilder
   buildPostContent(nodes: UIRootNode[], pid: string) {
-    ForEach(groupPostNodes(nodes, WaterfallColumnCount[this.appState.postImageWaterfall],
-      this.appState.postImageWaterfallMinCount), (renderItem: PostRenderItem) => {
-      ThreadPostUINodeRender({
-        uiRoot: renderItem.root!,
-        imageRun: renderItem.images,
-        appTheme: this.appTheme,
-        fontSize: this.appState.fontSize,
-        lineSpace: this.appState.contentLineSpace,
-        fontSizeOverride: this.appState.fontSizeOverride,
-        copyOption: this.appState ? CopyOptions.LocalDevice : CopyOptions.None,
-        onLinkClick: (href: string): void => {
-          openS1LinkLike(href, this.pathStack, this.context, this.pageParam.subject,
-            this.pageParam.replies, true, this.pageParam.tid)
-        },
-        onImgClick: (url: string, index: number): void => {
-          this.openImageViewer(this.imgUrl, index)
-        },
-        getAttachInfo: (aid: string): Attachment | undefined => this.getAttachInfo(pid, aid),
-        lazyLoadImage: true,
-        imageWaterfallColumns: WaterfallColumnCount[this.appState.postImageWaterfall],
-        adjustColorForDarkMode: this.appTheme.isDark && this.appState.darkModeContentColorAdjust,
-        contentTextColor: contentTextColor(this.appState, this.appTheme.isDark),
-        ignorePostColor: this.appState.postColorMode == PostColorMode.ignorePostColor
-      })
-    },
-      (renderItem: PostRenderItem, index: number) => index.toString() + this.appState.fontSize +
-        this.appState.fontSizeOverride + this.appState.darkModeContentColorAdjust + this.appTheme.isDark +
-        this.appState.textColorLight + this.appState.textColorDark + this.appState.postColorMode +
-        this.appState.postImageWaterfall + this.appState.postImageWaterfallMinCount)
+    if (singlePlainText(nodes)) {
+      Text() {
+        Span(nodes[0].block[0].content)
+          .fontColor(contentTextColor(this.appState, this.appTheme.isDark))
+          .fontSize(FontSizeEnum[this.appState.fontSize].vp16)
+      }.width('100%')
+      .copyOption(this.appState ? CopyOptions.LocalDevice : CopyOptions.None)
+      .textAlign(nodes[0].textAlign)
+      .lineSpacing({ value: this.appState.contentLineSpace, unit: LengthUnit.VP })
+    } else {
+      ForEach(groupPostNodes(nodes, WaterfallColumnCount[this.appState.postImageWaterfall],
+        this.appState.postImageWaterfallMinCount), (renderItem: PostRenderItem) => {
+        ThreadPostUINodeRender({
+          uiRoot: renderItem.root!,
+          imageRun: renderItem.images,
+          appTheme: this.appTheme,
+          fontSize: this.appState.fontSize,
+          lineSpace: this.appState.contentLineSpace,
+          fontSizeOverride: this.appState.fontSizeOverride,
+          copyOption: this.appState ? CopyOptions.LocalDevice : CopyOptions.None,
+          onLinkClick: (href: string): void => {
+            openS1LinkLike(href, this.pathStack, this.context, this.pageParam.subject,
+              this.pageParam.replies, true, this.pageParam.tid)
+          },
+          onImgClick: (url: string, index: number): void => {
+            this.openImageViewer(this.imgUrl, index)
+          },
+          getAttachInfo: (aid: string): Attachment | undefined => this.getAttachInfo(pid, aid),
+          lazyLoadImage: true,
+          imageWaterfallColumns: WaterfallColumnCount[this.appState.postImageWaterfall],
+          adjustColorForDarkMode: this.appTheme.isDark && this.appState.darkModeContentColorAdjust,
+          contentTextColor: contentTextColor(this.appState, this.appTheme.isDark),
+          ignorePostColor: this.appState.postColorMode == PostColorMode.ignorePostColor
+        })
+      },
+        (renderItem: PostRenderItem, index: number) => index.toString() + this.appState.fontSize +
+          this.appState.fontSizeOverride + this.appState.darkModeContentColorAdjust + this.appTheme.isDark +
+          this.appState.textColorLight + this.appState.textColorDark + this.appState.postColorMode +
+          this.appState.postImageWaterfall + this.appState.postImageWaterfallMinCount)
+    }
   }
 
   @LocalBuilder
@@ -2163,16 +2151,10 @@ struct SinglePostPage {
                 }
               }, (part: UIRootNode[], i: number) => i.toString())
             }
-            .onSizeChange((_, size) => {
-              this.postHeights.set(post.pid, Number(size.height))
-            })
           } else {
             ListItem() {
               this.buildPostRow(post, compIndex)
             }
-            .onSizeChange((_, size) => {
-              this.postHeights.set(post.pid, Number(size.height))
-            })
           }
         }, (post: PostViewModel, index: number) => this.postStringify.get(post.pid) + index.toString())
         ListItem() {
@@ -2225,6 +2207,7 @@ struct SinglePostPage {
       .edgeEffect(EdgeEffect.None)
       .onScrollVisibleContentChange((start: VisibleListContentInfo, end: VisibleListContentInfo) => {
         this.visibleStart = start.index
+        this.updateFloorSelection()
         this.scheduleSample()
       })
       .onDidScroll(() => {
@@ -2270,7 +2253,9 @@ struct SinglePostPage {
               break
           }
         }
-        animateTo(SpringCurve, () => this.showBottomLoading = newLoadingState)
+        if (this.showBottomLoading != newLoadingState) {
+          animateTo(SpringCurve, () => this.showBottomLoading = newLoadingState)
+        }
       }) : () => {
       })
       .translate({ y: this.showBottomLoading * -BOTTOM_LOADING_AREA })

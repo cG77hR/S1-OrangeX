@@ -250,7 +250,7 @@ export struct ImageContainer {
   }
 
   private fullResolutionChanged(): void {
-    if (this.cacheOnly() || this.loadFailed) {
+    if (this.loadFailed || (this.cacheOnly() && !this.loadComplete)) {
       return
     }
     this.updateOption()
@@ -344,6 +344,10 @@ export struct ImageContainer {
           this.computeThumbHash(imageSize.width, imageSize.height)
         }
         this.resize(imageSize.componentWidth)
+      }
+      // 切页动画先结束时，等缓存命中后再按原图解码。
+      if (cacheOnly && this.usedByImageViewer && this.fullResolution && option.downsampleOf != DownsampleStrategy.NONE) {
+        this.updateOption()
       }
     }
     this.option = option
