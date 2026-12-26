@@ -1,0 +1,14 @@
+diff --git a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+--- a/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
++++ b/frameworks/core/components_ng/pattern/text_field/text_field_pattern.cpp
+@@ -12175,6 +12175,10 @@
+         }
+     } while (false);
+     if (HasFocus()) {
++#if defined(ANDROID_PLATFORM) && defined(CROSS_PLATFORM)
++        // Long-press selection can finish without layout. Publish the final range to the IME once on release.
++        UpdateCaretInfoToController();
++#endif
+         ProcessOverlay({ .animation = true });
+     }
+     if (needRender) {

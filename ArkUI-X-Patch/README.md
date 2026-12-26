@@ -2,9 +2,9 @@
 
 **当前分发流程**见 [全量内置复现手册](docs/全量内置.md)。手册从锁定源码开始，说明怎样生成基线 APK、复用 Ninja 对象、验证最终 APK 并签名。已经有同批自建 SDK 和拆分版 APK 时可直接从手册第 3 节开始。
 
-下文说明八个基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
+下文说明基础补丁及原有的拆分版部署流程。全量内置通过独立的链接和打包步骤完成，基础补丁本身不会减少组件库数量。
 
-自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 8 个补丁，以及配套的构建 / 部署 / 验证说明。
+自建 ArkUI-X **Android 引擎**相对官方 `weekly_20260928` 的 9 个补丁，以及配套的构建 / 部署 / 验证说明。
 目标是让其他开发者拿到官方 ArkUI-X 源码后，能自己打出**同样的引擎**并装进目标 App。
 
 > 回帖页已切回上游的 `customKeyboard` 交互，Android 必须使用含 0004 的 SDK。已有 0001–0003 时按[焦点修复](docs/原理说明.md#keyboard)、[输入法改写修复](docs/原理说明.md#ime)和[冷启动优化](docs/Android冷启动.md)依次升级。
@@ -35,6 +35,7 @@
 | `0006-adapter-android-ime-batch.patch` | `adapter/android` | 修正批量编辑返回值，保留反向选区 | 批次嵌套与选区回传 |
 | `0007-adapter-android-stub-cache.patch` | `adapter/android` | 核对 stub.an 长度与 CRC，命中时复用 | 每次启动重复解压约 15 MB |
 | `0008-adapter-android-lazy-web-ua.patch` | `adapter/android` | 首次查询时才读取 WebView 默认 User-Agent | 注册插件拖慢首屏 |
+| `0009-ace-engine-android-gesture-selection.patch` | `ace_engine` | 长按选词或拖选结束时同步最终选区 | 输入法仍在旧光标处退格 |
 
 各补丁的动机、数据、边界条件见 [docs/原理说明.md](docs/原理说明.md)。
 
@@ -238,5 +239,6 @@ ArkUI-X-Patch/
     ├── 0005-ace-engine-android-ime-edit.patch
     ├── 0006-adapter-android-ime-batch.patch
     ├── 0007-adapter-android-stub-cache.patch
-    └── 0008-adapter-android-lazy-web-ua.patch
+    ├── 0008-adapter-android-lazy-web-ua.patch
+    └── 0009-ace-engine-android-gesture-selection.patch
 ```

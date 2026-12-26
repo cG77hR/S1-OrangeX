@@ -68,6 +68,7 @@ run "$ACE"     "$PATCHES/0005-ace-engine-android-ime-edit.patch"              "$
 run "$ADAPTER" "$PATCHES/0006-adapter-android-ime-batch.patch"               "$MODE"
 run "$ADAPTER" "$PATCHES/0007-adapter-android-stub-cache.patch"              "$MODE"
 run "$ADAPTER" "$PATCHES/0008-adapter-android-lazy-web-ua.patch"             "$MODE"
+run "$ACE"     "$PATCHES/0009-ace-engine-android-gesture-selection.patch"    "$MODE"
 
 if [ "$MODE" = "apply" ]; then
   echo
